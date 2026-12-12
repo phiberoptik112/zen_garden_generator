@@ -74,8 +74,9 @@ function Renderer:loadShaders()
     self.sandShader = love.graphics.newShader((love.filesystem.read("shaders/sand.frag")))
     self.rockShader = love.graphics.newShader((love.filesystem.read("shaders/rock.frag")))
     self.blurShader = love.graphics.newShader((love.filesystem.read("shaders/blur.frag")))
-    -- Vertex-only shader; LÖVE supplies the default pixel shader.
-    self.isoShader = love.graphics.newShader((love.filesystem.read("shaders/iso.vert")))
+    -- Isometric view: iso.frag lights rocks, iso.vert raises the mesh.
+    self.isoShader = love.graphics.newShader((love.filesystem.read("shaders/iso.frag")),
+                                             (love.filesystem.read("shaders/iso.vert")))
 end
 
 -- angle: compass direction the light comes from, in degrees (0 = from the

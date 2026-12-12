@@ -85,7 +85,9 @@ function IsoView:toGarden(sx, sy)
 end
 
 -- Draw `scene` (the top-down garden image) lifted by `heightMap`.
-function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight)
+-- `light` holds what iso.frag needs to light rocks: sun, sunColor, ambient,
+-- and the rock material (color, specular, roughness).
+function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight, light)
     local w, h, t = self.width, self.height, self.slabDepth
     love.graphics.push("all")
     love.graphics.applyTransform(self.transform)
@@ -105,6 +107,13 @@ function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight)
         shader:send("sandDepth", sandDepth)
         shader:send("rockHeight", rockHeight)
         shader:send("heightScale", self.heightScale)
+        shader:send("gardenSize", {w, h})
+        shader:send("sunDirection", light.sun)
+        shader:send("sunColor", light.sunColor)
+        shader:send("ambientStrength", light.ambient)
+        shader:send("rockColor", light.material.color)
+        shader:send("rockSpecular", light.material.specular)
+        shader:send("rockRoughness", light.material.roughness)
     end
     love.graphics.draw(self.mesh)
     love.graphics.pop()

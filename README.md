@@ -45,8 +45,11 @@ Controls start hidden. Press **Tab** to show or hide the panels.
    domes in the height map.
 4. For the isometric view (the default), that finished top-down image is
    wrapped over a grid mesh, and `shaders/iso.vert` lifts each grid point by
-   the height map so rocks stand up (`src/utils/IsoView.lua`). Clicks are
-   mapped back to the ground plane, so editing works in either view.
+   the height map so rocks stand up (`src/utils/IsoView.lua`).
+   `shaders/iso.frag` then lights the rocks per pixel from the height map's
+   slope, with sky and sand-bounce light, since their sides barely exist in
+   the top-down image. Clicks are mapped back to the ground plane, so editing
+   works in either view.
 
 The height map and sand are only rebuilt when the garden or a sand setting
 changes. Sun Angle and Sun Height are in the Render section of the sidebar.
@@ -66,4 +69,4 @@ click; the Contour Spacing slider sets the gap between rings.
 - `src/utils/RakePatterns.lua`: rake line shapes and cutting lines around rocks
 - `src/utils/PathGenerator.lua`: automatic patterns, not wired in yet
 - `shaders/*.frag`: sand, rock and blur fragment shaders
-- `shaders/iso.vert`: vertex shader that raises the isometric mesh
+- `shaders/iso.vert`, `shaders/iso.frag`: raise the isometric mesh and light its rocks

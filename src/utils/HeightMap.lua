@@ -62,11 +62,12 @@ local function drawRock(rock, renderer)
     local radius = rock.size / 2
     -- Zen garden rocks tend to stand tall; peak height is a bit over the radius.
     local peak = math.min(1, radius * 1.1 / HeightMap.ROCK_HEIGHT)
-    local steps = 10
+    local steps = 24  -- enough layers that the blur hides the steps between them
     for k = 0, steps - 1 do
         local f = 1 - k / steps  -- fraction of the radius: 1 at the edge
         local h = peak * (0.4 + 0.6 * math.sqrt(1 - f * f))
-        love.graphics.setColor(0, h, 0, 1)
+        -- Red = flat sand under the rock, so no groove shows through it.
+        love.graphics.setColor(FLAT, h, 0, 1)
         love.graphics.polygon("fill", renderer:rockOutline(rock.x, rock.y, radius * f, rock.seed))
     end
 end
@@ -90,8 +91,8 @@ function HeightMap:build(model, renderer)
         drawStroke(stroke.segments, stroke.profile)
     end
 
-    -- Rocks: write only the green channel.
-    love.graphics.setColorMask(false, true, false, false)
+    -- Rocks: write rock height to green and flatten the sand (red) beneath.
+    love.graphics.setColorMask(true, true, false, false)
     for _, rock in ipairs(model.rocks) do
         drawRock(rock, renderer)
     end

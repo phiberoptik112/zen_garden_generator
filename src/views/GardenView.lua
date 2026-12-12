@@ -47,8 +47,15 @@ end
 function GardenView:draw(model)
     self:updateRenderer(model)
     if self.isometric then
-        self.iso:draw(self.sceneCanvas, self.heightMap, self.renderer.isoShader,
-                      HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT)
+        local renderer = self.renderer
+        local materialId = model.renderSettings.selectedRockMaterial
+        self.iso:draw(self.sceneCanvas, self.heightMap, renderer.isoShader,
+                      HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT, {
+                          sun = renderer.sun,
+                          sunColor = renderer.lightColor,
+                          ambient = renderer.ambientStrength,
+                          material = renderer.rockMaterials[materialId] or renderer.rockMaterials.granite,
+                      })
     else
         self:drawTopDown(model)
     end

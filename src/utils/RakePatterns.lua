@@ -197,6 +197,13 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
     )
     
     if #intersections == 0 then
+        -- No crossing: the segment is either wholly outside (keep it) or
+        -- wholly inside the rock (drop it). Its midpoint tells which.
+        local mx = (segment.x1 + segment.x2) / 2 - rock.x
+        local my = (segment.y1 + segment.y2) / 2 - rock.y
+        if mx * mx + my * my < radius * radius then
+            return {}
+        end
         return {segment}
     elseif #intersections == 2 then
         local t1, t2 = intersections[1].t, intersections[2].t
@@ -227,10 +234,11 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
             local x = segment.x1 + t * (segment.x2 - segment.x1)
             local y = segment.y1 + t * (segment.y2 - segment.y1)
             
-            local distToStart = math.sqrt((x - segment.x1)^2 + (y - segment.y1)^2)
-            local distToEnd = math.sqrt((x - segment.x2)^2 + (y - segment.y2)^2)
+            -- One crossing: one end is inside the rock. Keep the piece from
+            -- the end that's outside.
+            local startOutside = (segment.x1 - rock.x)^2 + (segment.y1 - rock.y)^2 >= radius * radius
             
-            if distToStart > distToEnd then
+            if startOutside then
                 table.insert(segments, {
                     x1 = segment.x1, y1 = segment.y1,
                     x2 = x, y2 = y,
