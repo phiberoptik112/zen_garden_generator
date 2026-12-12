@@ -134,6 +134,8 @@ function GardenController:keypressed(key)
         self.view:reloadShaders()
     elseif key == "h" then
         self.view:toggleHeightMap()
+    elseif key == "v" then
+        self.view:toggleIsometric()
     elseif key == "r" then
         self.model:setSelectedTool("rock")
     elseif key == "k" then
@@ -216,6 +218,8 @@ function GardenController:handleUIClick(element, x, y)
         self.model:toggleSandShader()
     elseif element == "rock_shader_toggle" then
         self.model:toggleRockShader()
+    elseif element == "iso_toggle" then
+        self.view:toggleIsometric()
     elseif sliderSetters[element] then
         -- Jump to the click point, then keep following the mouse while held.
         self.model:setDraggingSlider(element)

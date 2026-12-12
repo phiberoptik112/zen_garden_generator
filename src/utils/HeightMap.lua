@@ -60,7 +60,8 @@ end
 -- a dome with a steep edge, so it casts a clear shadow.
 local function drawRock(rock, renderer)
     local radius = rock.size / 2
-    local peak = math.min(1, radius * 0.8 / HeightMap.ROCK_HEIGHT)
+    -- Zen garden rocks tend to stand tall; peak height is a bit over the radius.
+    local peak = math.min(1, radius * 1.1 / HeightMap.ROCK_HEIGHT)
     local steps = 10
     for k = 0, steps - 1 do
         local f = 1 - k / steps  -- fraction of the radius: 1 at the edge

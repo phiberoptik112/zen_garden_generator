@@ -21,6 +21,7 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 | Tab | Show or hide the controls |
 | F5 | Reload shaders from disk (edit a `.frag`, press F5, see it) |
 | H | Show the raw height map (red = sand surface, green = rocks) |
+| V | Switch between isometric and top-down views |
 | R / K | Rock tool / rake tool |
 | Click, drag, right-click | Place, move, delete a rock (rock tool) |
 | F / P / S | Rake mode: freehand, progressive, shape stamp |
@@ -42,6 +43,10 @@ Controls start hidden. Press **Tab** to show or hide the panels.
    slope against the sun, and steps toward the sun to find shadows.
 3. `shaders/rock.frag` draws each rock, lit from the same sun using the rock
    domes in the height map.
+4. For the isometric view (the default), that finished top-down image is
+   wrapped over a grid mesh, and `shaders/iso.vert` lifts each grid point by
+   the height map so rocks stand up (`src/utils/IsoView.lua`). Clicks are
+   mapped back to the ground plane, so editing works in either view.
 
 The height map and sand are only rebuilt when the garden or a sand setting
 changes. Sun Angle and Sun Height are in the Render section of the sidebar.
@@ -57,6 +62,8 @@ click; the Contour Spacing slider sets the gap between rings.
 - `src/controllers/GardenController.lua`: mouse and keyboard input
 - `src/utils/Renderer.lua`: loads shaders and draws sand and rocks
 - `src/utils/HeightMap.lua`: builds the height map the shaders read
+- `src/utils/IsoView.lua`: isometric mesh, projection and mouse mapping
 - `src/utils/RakePatterns.lua`: rake line shapes and cutting lines around rocks
 - `src/utils/PathGenerator.lua`: automatic patterns, not wired in yet
 - `shaders/*.frag`: sand, rock and blur fragment shaders
+- `shaders/iso.vert`: vertex shader that raises the isometric mesh

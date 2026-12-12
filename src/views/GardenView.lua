@@ -3,6 +3,7 @@ GardenView.__index = GardenView
 local UI = require('src/utils/UI')
 local Renderer = require('src/utils/Renderer')
 local HeightMap = require('src/utils/HeightMap')
+local IsoView = require('src/utils/IsoView')
 
 local SIDEBAR_WIDTH = 230
 local MARGIN = 10
@@ -13,6 +14,15 @@ function GardenView:new()
     
     -- Ambient first: controls start hidden; Tab shows them.
     view.showUI = false
+    -- Isometric by default; V switches to straight top-down.
+    view.isometric = true
+    view.iso = IsoView:new(GARDEN_WIDTH, GARDEN_HEIGHT, 4)
+    -- The finished top-down garden (lit sand + rocks), wrapped over the iso mesh.
+    -- Mipmaps and anisotropic filtering keep fine grooves from shimmering when
+    -- the iso view squashes this image to half height.
+    view.sceneCanvas = love.graphics.newCanvas(GARDEN_WIDTH, GARDEN_HEIGHT, {mipmaps = "auto"})
+    view.sceneCanvas:setFilter("linear", "linear", 8)
+    view.sceneCanvas:setMipmapFilter("linear")
     view:layoutGarden()
     
     -- Settings the sand canvas was last built with; rebuilt only when these change.
@@ -36,6 +46,23 @@ end
 
 function GardenView:draw(model)
     self:updateRenderer(model)
+    if self.isometric then
+        self.iso:draw(self.sceneCanvas, self.heightMap, self.renderer.isoShader,
+                      HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT)
+    else
+        self:drawTopDown(model)
+    end
+    if self.showUI then
+        self:drawUI(model)
+    else
+        love.graphics.setColor(1, 1, 1, 0.5)
+        love.graphics.print("Tab: show controls", 10, love.graphics.getHeight() - 22)
+        love.graphics.setColor(1, 1, 1)
+    end
+end
+
+-- The straight-down view: sand canvas, then rocks drawn on top.
+function GardenView:drawTopDown(model)
     if self.showHeightMap then
         -- Debug view (H): the raw height map. Red = sand surface, green = rocks.
         love.graphics.setColor(1, 1, 1)
@@ -54,18 +81,39 @@ function GardenView:draw(model)
         self:drawRakePattern(model)
     end
     self:drawRocks(model)
-    if self.showUI then
-        self:drawUI(model)
+end
+
+-- Draw the finished top-down garden into sceneCanvas for the iso view.
+-- drawRakePattern and drawRocks place things at gardenX/gardenY, so point
+-- those at the canvas origin while drawing, then put them back.
+function GardenView:buildScene(model)
+    local savedX, savedY = self.gardenX, self.gardenY
+    self.gardenX, self.gardenY = 0, 0
+    love.graphics.push("all")
+    love.graphics.origin()
+    love.graphics.setCanvas(self.sceneCanvas)
+    love.graphics.clear(0, 0, 0, 1)
+    love.graphics.setColor(1, 1, 1)
+    if self.showHeightMap then
+        love.graphics.draw(self.heightMap.canvas, 0, 0)
     else
-        love.graphics.setColor(1, 1, 1, 0.5)
-        love.graphics.print("Tab: show controls", 10, love.graphics.getHeight() - 22)
-        love.graphics.setColor(1, 1, 1)
+        love.graphics.draw(self.renderer.sandCanvas, 0, 0)
     end
+    if not model.renderSettings.useSandShader then
+        self:drawRakePattern(model)
+    end
+    self:drawRocks(model)
+    love.graphics.pop()
+    self.gardenX, self.gardenY = savedX, savedY
 end
 
 function GardenView:toggleUI()
     self.showUI = not self.showUI
     self:layoutGarden()
+end
+
+function GardenView:toggleIsometric()
+    self.isometric = not self.isometric
 end
 
 -- With controls hidden the garden is centred; with them shown it moves left to
@@ -79,6 +127,9 @@ function GardenView:layoutGarden()
     else
         self.gardenX = math.floor((windowWidth - GARDEN_WIDTH) / 2)
     end
+    -- The iso view fills the space left of the sidebar (or the whole window).
+    local areaWidth = self.showUI and (self.sidebarX - MARGIN) or windowWidth
+    self.iso:layout(0, 0, areaWidth, windowHeight, MARGIN, HeightMap.ROCK_HEIGHT)
 end
 
 function GardenView:drawRocks(model)
@@ -322,9 +373,10 @@ function GardenView:buildSidebar(model)
     
     header("Render")
     grid({
-        {id = "sand_shader_toggle", text = "Sand shader", active = model.renderSettings.useSandShader},
-        {id = "rock_shader_toggle", text = "Rock shader", active = model.renderSettings.useRockShader},
-    }, 2)
+        {id = "sand_shader_toggle", text = "Sand", active = model.renderSettings.useSandShader},
+        {id = "rock_shader_toggle", text = "Rocks", active = model.renderSettings.useRockShader},
+        {id = "iso_toggle", text = "Iso view", active = self.isometric},
+    }, 3)
     local rs = model.renderSettings
     sliderPair({"sun_angle_slider", "Sun Angle", rs.sunAngle, 0, 360},
                {"sun_height_slider", "Sun Height", rs.sunHeight, 5, 80})
@@ -332,7 +384,7 @@ function GardenView:buildSidebar(model)
                {"sand_variation_slider", "Variation", rs.sandColorVariation, 0, 1})
     slider("sand_pixel_slider", "Pixel Size", rs.sandPixelSize, 1, 16)
     label("Tab: hide controls")
-    label("F5: reload shaders   H: height map")
+    label("F5: shaders  H: height  V: view")
     
     self.sidebarHeight = y - MARGIN + 4
     return widgets
@@ -348,29 +400,40 @@ function GardenView:getWidget(id, model)
 end
 
 
+-- Editor overlays, drawn in garden coordinates: the edge-padding rectangle and
+-- a preview of the rock about to be placed. In the iso view they lie on the
+-- ground plane, so the circle becomes an ellipse.
 function GardenView:drawBoundaryVisualization(model)
+    love.graphics.push()
+    if self.isometric then
+        self.iso:applyTransform()
+    else
+        love.graphics.translate(self.gardenX, self.gardenY)
+    end
+    
     local padding = model.rockSettings.boundaryPadding
     love.graphics.setColor(1, 0, 0, 0.3)
     love.graphics.setLineWidth(1)
-    love.graphics.rectangle("line", 
-        self.gardenX + padding, 
-        self.gardenY + padding, 
-        model.width - 2 * padding, 
-        model.height - 2 * padding)
+    love.graphics.rectangle("line", padding, padding,
+        model.width - 2 * padding, model.height - 2 * padding)
     
     if model.selectedTool == "rock" then
         local radius = model.rockSettings.currentSize / 2
         love.graphics.setColor(0, 1, 0, 0.5)
-        love.graphics.circle("line", self.gardenX + model.mouseX, self.gardenY + model.mouseY, radius)
+        love.graphics.circle("line", model.mouseX, model.mouseY, radius)
     end
+    love.graphics.pop()
 end
 
 function GardenView:isInGarden(x, y, model)
-    return x >= self.gardenX and x <= self.gardenX + model.width and
-           y >= self.gardenY and y <= self.gardenY + model.height
+    local gx, gy = self:screenToGarden(x, y)
+    return gx >= 0 and gx <= model.width and gy >= 0 and gy <= model.height
 end
 
 function GardenView:screenToGarden(x, y)
+    if self.isometric then
+        return self.iso:toGarden(x, y)
+    end
     return x - self.gardenX, y - self.gardenY
 end
 
@@ -393,6 +456,8 @@ function GardenView:sandSignature(model)
     local rs = model.renderSettings
     local parts = {tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
                    rs.sandColorVariation, rs.sunAngle, rs.sunHeight,
+                   rs.selectedRockMaterial, tostring(rs.useRockShader),
+                   tostring(self.showHeightMap),
                    #model.rakePattern, #model.progressiveStrokes}
     local last = model.progressiveStrokes[#model.progressiveStrokes]
     if last then
@@ -423,6 +488,7 @@ function GardenView:updateRenderer(model)
         if not rs.useSandShader then renderer.sandShader = nil end
         renderer:renderSand(self.heightMap)
         renderer.sandShader = shader
+        self:buildScene(model)
     end
 end
 
