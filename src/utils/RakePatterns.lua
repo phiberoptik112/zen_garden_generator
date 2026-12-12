@@ -159,31 +159,21 @@ function RakePatterns.avoidObstacles(segments, rocks)
     return filteredSegments
 end
 
+-- Split one segment around every rock. Each rock can cut a piece in two, so
+-- keep a list of pieces and cut every piece against every rock.
 function RakePatterns.splitSegmentAroundRocks(segment, rocks)
-    local result = {}
-    local currentSegment = segment
-    
+    local pieces = {segment}
     for _, rock in ipairs(rocks) do
-        local newSegments = {}
-        
-        for _, seg in ipairs({currentSegment}) do
-            local splits = RakePatterns.splitSegmentAroundRock(seg, rock)
-            for _, split in ipairs(splits) do
-                table.insert(newSegments, split)
+        local nextPieces = {}
+        for _, piece in ipairs(pieces) do
+            for _, split in ipairs(RakePatterns.splitSegmentAroundRock(piece, rock)) do
+                table.insert(nextPieces, split)
             end
         end
-        
-        currentSegment = newSegments[1]
-        for i = 2, #newSegments do
-            table.insert(result, newSegments[i])
-        end
+        pieces = nextPieces
+        if #pieces == 0 then break end
     end
-    
-    if currentSegment then
-        table.insert(result, currentSegment)
-    end
-    
-    return result
+    return pieces
 end
 
 function RakePatterns.splitSegmentAroundRock(segment, rock)

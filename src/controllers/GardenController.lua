@@ -13,6 +13,7 @@ local sliderSetters = {
     contour_spacing_slider = "setContourSpacing",
     sun_angle_slider = "setSunAngle",
     sun_height_slider = "setSunHeight",
+    chaos_slider = "setChaos",
 }
 
 function GardenController:new(model, view)
@@ -136,6 +137,12 @@ function GardenController:keypressed(key)
         self.view:toggleHeightMap()
     elseif key == "v" then
         self.view:toggleIsometric()
+    elseif key == "n" then
+        self.model:newGarden()
+    elseif key == "[" then
+        self.model:stepSeed(-1)
+    elseif key == "]" then
+        self.model:stepSeed(1)
     elseif key == "r" then
         self.model:setSelectedTool("rock")
     elseif key == "k" then
@@ -189,6 +196,8 @@ function GardenController:handleUIClick(element, x, y)
         self.model:setSelectedTool("rake")
     elseif element == "clear_patterns" then
         self.model:clearRakePattern()
+    elseif element == "generate_garden" then
+        self.model:newGarden()
     elseif element == "generate_rocks" then
         local count = math.min(10, self.model.rockSettings.maxRocks - #self.model.rocks)
         self.model:generateRandomRocks(count)

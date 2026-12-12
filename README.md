@@ -18,6 +18,8 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 
 | Key | Action |
 | --- | --- |
+| N | New garden from a random seed |
+| [ / ] | Previous / next seed |
 | Tab | Show or hide the controls |
 | F5 | Reload shaders from disk (edit a `.frag`, press F5, see it) |
 | H | Show the raw height map (red = sand surface, green = rocks) |
@@ -25,7 +27,7 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 | R / K | Rock tool / rake tool |
 | Click, drag, right-click | Place, move, delete a rock (rock tool) |
 | F / P / S | Rake mode: freehand, progressive, shape stamp |
-| G | Scatter up to 10 random rocks |
+| G | Scatter up to 10 random rocks onto the current garden |
 | C | Clear rake patterns |
 | X | Clear all rocks |
 | 1 / 2 | Rock size down / up |
@@ -33,6 +35,24 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 | 5 / 6 | Min rock spacing down / up |
 | 7 / 8 | Edge padding down / up |
 | Esc | Quit |
+
+## Generated gardens
+
+The app opens on a garden composed from a random seed; the seed is shown at
+the bottom left. `src/utils/GardenGenerator.lua` builds it:
+
+- Rocks come in groups of 1, 3 or 5, each with one large main rock and
+  smaller companions at uneven angles. Groups sit near rule-of-thirds points,
+  at least 240 px apart, leaving open sand.
+- Rings of raking ripple out around each group.
+- Parallel lines fill the rest. Depending on the seed they either stop at the
+  outer ring (traditional) or flow around it.
+
+The same seed always gives the same garden. The **Chaos** slider (Tools
+section) loosens the rules: placement drifts, even-sized groups appear,
+sizes vary more and flowing lines become likelier. Moving it regenerates the
+current seed, so you can watch the rules loosen. **New** in the sidebar does
+the same as N.
 
 ## How the sand is drawn
 
@@ -66,7 +86,8 @@ click; the Contour Spacing slider sets the gap between rings.
 - `src/utils/Renderer.lua`: loads shaders and draws sand and rocks
 - `src/utils/HeightMap.lua`: builds the height map the shaders read
 - `src/utils/IsoView.lua`: isometric mesh, projection and mouse mapping
+- `src/utils/GardenGenerator.lua`: composes a garden from a seed
 - `src/utils/RakePatterns.lua`: rake line shapes and cutting lines around rocks
-- `src/utils/PathGenerator.lua`: automatic patterns, not wired in yet
+- `src/utils/PathGenerator.lua`: toolpath helpers, kept for the self-raking animation
 - `shaders/*.frag`: sand, rock and blur fragment shaders
 - `shaders/iso.vert`, `shaders/iso.frag`: raise the isometric mesh and light its rocks

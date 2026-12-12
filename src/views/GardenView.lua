@@ -63,7 +63,10 @@ function GardenView:draw(model)
         self:drawUI(model)
     else
         love.graphics.setColor(1, 1, 1, 0.5)
-        love.graphics.print("Tab: show controls", 10, love.graphics.getHeight() - 22)
+        local gen = model.generator
+        local seedText = gen.seed and string.format("Seed %d (%s)   ", gen.seed, gen.summary.style) or ""
+        love.graphics.print(seedText .. "N: new garden   [ ]: nearby seeds   Tab: show controls",
+                            10, love.graphics.getHeight() - 22)
         love.graphics.setColor(1, 1, 1)
     end
 end
@@ -333,10 +336,18 @@ function GardenView:buildSidebar(model)
         {id = "rake_tool", text = "Rake", active = model.selectedTool == "rake"},
     }, 2)
     grid({
+        {id = "generate_garden", text = "New", kind = "button"},
         {id = "clear_patterns", text = "Clear", kind = "button"},
-        {id = "generate_rocks", text = "Gen", kind = "button"},
         {id = "clear_rocks", text = "Clear All", kind = "button"},
     }, 3)
+    -- Chaos slider on the left half, the current seed on the right.
+    local gen = model.generator
+    local half = (width - 10) / 2
+    add({kind = "slider", id = "chaos_slider", text = "Chaos", value = gen.chaos, min = 0, max = 1,
+         x = x0, y = y + 17, w = half, h = 13})
+    add({kind = "label", text = gen.seed and ("Seed " .. gen.seed) or "Hand-made",
+         x = x0 + half + 10, y = y + 15})
+    y = y + 34
     
     header("Rake")
     label("Mode")
@@ -374,8 +385,8 @@ function GardenView:buildSidebar(model)
     grid(materials, 2)
     slider("size_slider", "Size", model.rockSettings.currentSize,
            model.rockSettings.minSize, model.rockSettings.maxSize)
-    slider("max_slider", "Max Rocks", model.rockSettings.maxRocks, 10, 100)
-    slider("distance_slider", "Min Distance", model.rockSettings.minDistance, 0, 30)
+    sliderPair({"max_slider", "Max Rocks", model.rockSettings.maxRocks, 10, 100},
+               {"distance_slider", "Spacing", model.rockSettings.minDistance, 0, 30})
     label("Rocks: " .. #model.rocks .. "/" .. model.rockSettings.maxRocks)
     
     header("Render")
@@ -391,7 +402,7 @@ function GardenView:buildSidebar(model)
                {"sand_variation_slider", "Variation", rs.sandColorVariation, 0, 1})
     slider("sand_pixel_slider", "Pixel Size", rs.sandPixelSize, 1, 16)
     label("Tab: hide controls")
-    label("F5: shaders  H: height  V: view")
+    label("N new  [ ] seeds  V view  H height")
     
     self.sidebarHeight = y - MARGIN + 4
     return widgets
@@ -424,7 +435,8 @@ function GardenView:drawBoundaryVisualization(model)
     love.graphics.rectangle("line", padding, padding,
         model.width - 2 * padding, model.height - 2 * padding)
     
-    if model.selectedTool == "rock" then
+    -- Rock preview only while the mouse is over the garden.
+    if model.selectedTool == "rock" and self:isInGarden(love.mouse.getX(), love.mouse.getY(), model) then
         local radius = model.rockSettings.currentSize / 2
         love.graphics.setColor(0, 1, 0, 0.5)
         love.graphics.circle("line", model.mouseX, model.mouseY, radius)

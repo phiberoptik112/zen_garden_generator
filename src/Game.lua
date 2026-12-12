@@ -8,6 +8,9 @@ function Game:load()
     self.model = GardenModel:new()
     self.view = GardenView:new()
     self.controller = GardenController:new(self.model, self.view)
+    
+    -- Ambient first: open on a freshly composed garden.
+    self.model:newGarden()
 end
 
 function Game:update(dt)

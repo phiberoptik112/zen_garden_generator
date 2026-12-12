@@ -73,7 +73,45 @@ function GardenModel:new()
     }
     model.selectedRockMaterial = 1
     
+    -- Settings for composing whole gardens (see GardenGenerator.lua).
+    model.generator = {
+        seed = nil,      -- seed of the current garden, nil if built by hand
+        chaos = 0.2,     -- 0 = follow the rules closely, 1 = loose
+        summary = nil,   -- what the last generation produced
+    }
+    
     return model
+end
+
+local MAX_SEED = 999999
+
+-- Replace the garden with one composed from `seed`.
+function GardenModel:generateGarden(seed)
+    local GardenGenerator = require('src/utils/GardenGenerator')
+    seed = ((seed - 1) % MAX_SEED) + 1  -- wrap into 1..MAX_SEED
+    self.generator.seed = seed
+    self.generator.summary = GardenGenerator.generate(self, seed, self.generator.chaos)
+end
+
+-- A garden from a fresh random seed.
+function GardenModel:newGarden()
+    self:generateGarden(love.math.random(1, MAX_SEED))
+end
+
+-- Step to a neighbouring seed (handy for browsing).
+function GardenModel:stepSeed(delta)
+    self:generateGarden((self.generator.seed or 0) + delta)
+end
+
+-- Chaos changes regenerate the same seed, so you can watch the rules loosen.
+function GardenModel:setChaos(chaos)
+    chaos = math.floor(math.max(0, math.min(1, chaos)) * 100 + 0.5) / 100
+    if chaos ~= self.generator.chaos then
+        self.generator.chaos = chaos
+        if self.generator.seed then
+            self:generateGarden(self.generator.seed)
+        end
+    end
 end
 
 function GardenModel:addRock(x, y, size)
