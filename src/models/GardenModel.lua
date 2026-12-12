@@ -56,7 +56,9 @@ function GardenModel:new()
     model.renderSettings = {
         useSandShader = true,
         useRockShader = true,
-        sandPixelSize = 4.0,
+        sandPixelSize = 1.0,
+        sunAngle = 225,   -- degrees; light from the top left
+        sunHeight = 30,   -- degrees above the horizon
         sandGrainIntensity = 0.3,
         sandColorVariation = 0.2,
         selectedRockMaterial = "granite",
@@ -412,6 +414,14 @@ end
 
 function GardenModel:setSandColorVariation(variation)
     self.renderSettings.sandColorVariation = math.max(0, math.min(1, variation))
+end
+
+function GardenModel:setSunAngle(angle)
+    self.renderSettings.sunAngle = math.floor(math.max(0, math.min(360, angle)) + 0.5)
+end
+
+function GardenModel:setSunHeight(height)
+    self.renderSettings.sunHeight = math.floor(math.max(5, math.min(80, height)) + 0.5)
 end
 
 function GardenModel:toggleSandShader()

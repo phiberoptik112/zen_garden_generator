@@ -1,3 +1,5 @@
+local HeightMap = require('src/utils/HeightMap')
+
 local Renderer = {}
 
 function Renderer:new()
@@ -8,7 +10,7 @@ function Renderer:new()
     renderer.sandCanvas = nil
     
     renderer.sandParams = {
-        pixelSize = 4.0,
+        pixelSize = 1.0,
         grainIntensity = 0.3,
         colorVariation = 0.2,
         sandColor = {0.9, 0.85, 0.7},
@@ -50,9 +52,17 @@ function Renderer:new()
         }
     }
     
-    renderer.lightDirection = {-0.5, -0.7, -0.5}
+    -- One sun lights everything. `sun` is a unit vector pointing toward it
+    -- (x right, y down, z up); setSun fills it in from an angle and a height.
+    renderer.sun = {0, 0, 1}
     renderer.lightColor = {1.0, 0.95, 0.8}
-    renderer.ambientStrength = 0.3
+    renderer.ambientStrength = 0.35
+    renderer:setSun(225, 30)
+    
+    -- Set by the view before drawing rocks, so the rock shader can find each
+    -- rock's spot in the height map.
+    renderer.heightMap = nil
+    renderer.gardenOrigin = {0, 0}
     
     return renderer
 end
@@ -63,16 +73,27 @@ function Renderer:loadShaders()
     -- only the contents, otherwise newShader treats the size as vertex code.
     self.sandShader = love.graphics.newShader((love.filesystem.read("shaders/sand.frag")))
     self.rockShader = love.graphics.newShader((love.filesystem.read("shaders/rock.frag")))
+    self.blurShader = love.graphics.newShader((love.filesystem.read("shaders/blur.frag")))
 end
 
-function Renderer:createSandTexture(width, height)
-    if self.sandCanvas then
-        self.sandCanvas:release()
+-- angle: compass direction the light comes from, in degrees (0 = from the
+-- right, 90 = from below, 225 = from the top left). height: degrees above the
+-- horizon; low suns give long shadows.
+function Renderer:setSun(angle, height)
+    local az, el = math.rad(angle), math.rad(height)
+    self.sun = {math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)}
+end
+
+-- Render the lit sand into a canvas by drawing the height map through the sand
+-- shader. Drawing an image (rather than a plain rectangle) is what gives the
+-- shader real texture coordinates. Without a shader, fill with flat sand colour.
+function Renderer:renderSand(heightMap)
+    local width, height = heightMap.width, heightMap.height
+    if not self.sandCanvas or self.sandCanvas:getWidth() ~= width
+       or self.sandCanvas:getHeight() ~= height then
+        self.sandCanvas = love.graphics.newCanvas(width, height)
     end
     
-    self.sandCanvas = love.graphics.newCanvas(width, height)
-    -- Remember whatever canvas was active so we don't knock the caller off it.
-    local previousCanvas = love.graphics.getCanvas()
     love.graphics.push("all")
     love.graphics.origin()
     love.graphics.setCanvas(self.sandCanvas)
@@ -81,28 +102,31 @@ function Renderer:createSandTexture(width, height)
     if self.sandShader then
         love.graphics.setShader(self.sandShader)
         self:updateSandShaderParams(width, height)
-        love.graphics.rectangle("fill", 0, 0, width, height)
-        love.graphics.setShader()
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.draw(heightMap.canvas)
     else
         love.graphics.setColor(self.sandParams.sandColor)
         love.graphics.rectangle("fill", 0, 0, width, height)
-        love.graphics.setColor(1, 1, 1)
     end
     
     love.graphics.pop()
-    love.graphics.setCanvas(previousCanvas)
 end
 
 function Renderer:updateSandShaderParams(width, height)
     if not self.sandShader then return end
     
-    self.sandShader:send("pixelSize", self.sandParams.pixelSize)
-    self.sandShader:send("grainIntensity", self.sandParams.grainIntensity)
-    self.sandShader:send("colorVariation", self.sandParams.colorVariation)
-    self.sandShader:send("sandColor", self.sandParams.sandColor)
-    self.sandShader:send("noiseScale", self.sandParams.noiseScale)
-    self.sandShader:send("time", love.timer.getTime())
-    self.sandShader:send("resolution", {width, height})
+    local shader = self.sandShader
+    shader:send("pixelSize", self.sandParams.pixelSize)
+    shader:send("grainIntensity", self.sandParams.grainIntensity)
+    shader:send("colorVariation", self.sandParams.colorVariation)
+    shader:send("sandColor", self.sandParams.sandColor)
+    shader:send("noiseScale", self.sandParams.noiseScale)
+    shader:send("resolution", {width, height})
+    shader:send("sunDirection", self.sun)
+    shader:send("sunColor", self.lightColor)
+    shader:send("ambientStrength", self.ambientStrength)
+    shader:send("sandDepth", HeightMap.SAND_DEPTH)
+    shader:send("rockHeight", HeightMap.ROCK_HEIGHT)
 end
 
 function Renderer:updateRockShaderParams(material, seed)
@@ -116,13 +140,20 @@ function Renderer:updateRockShaderParams(material, seed)
     self.rockShader:send("specular", mat.specular)
     self.rockShader:send("crackIntensity", mat.crackIntensity)
     self.rockShader:send("weathering", mat.weathering)
-    self.rockShader:send("lightDirection", self.lightDirection)
+    -- The rock shader expects the direction light travels, i.e. away from the sun.
+    self.rockShader:send("lightDirection", {-self.sun[1], -self.sun[2], -self.sun[3]})
     self.rockShader:send("lightColor", self.lightColor)
     self.rockShader:send("ambientStrength", self.ambientStrength)
     self.rockShader:send("time", love.timer.getTime())
     self.rockShader:send("textureScale", 160.0)
     seed = seed or 0
     self.rockShader:send("seedOffset", {seed * 13.37 % 97, seed * 7.31 % 89})
+    if self.heightMap then
+        self.rockShader:send("heightMap", self.heightMap.canvas)
+        self.rockShader:send("gardenOrigin", self.gardenOrigin)
+        self.rockShader:send("gardenSize", {self.heightMap.width, self.heightMap.height})
+        self.rockShader:send("rockHeight", HeightMap.ROCK_HEIGHT)
+    end
 end
 
 -- Outline of a rock as a flat list of x, y pairs. The seed shifts the bumps so
@@ -220,8 +251,7 @@ function Renderer:setRockMaterial(materialName, properties)
     end
 end
 
-function Renderer:setLighting(direction, color, ambient)
-    self.lightDirection = direction or self.lightDirection
+function Renderer:setLighting(color, ambient)
     self.lightColor = color or self.lightColor
     self.ambientStrength = ambient or self.ambientStrength
 end

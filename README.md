@@ -19,6 +19,8 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 | Key | Action |
 | --- | --- |
 | Tab | Show or hide the controls |
+| F5 | Reload shaders from disk (edit a `.frag`, press F5, see it) |
+| H | Show the raw height map (red = sand surface, green = rocks) |
 | R / K | Rock tool / rake tool |
 | Click, drag, right-click | Place, move, delete a rock (rock tool) |
 | F / P / S | Rake mode: freehand, progressive, shape stamp |
@@ -31,6 +33,19 @@ Controls start hidden. Press **Tab** to show or hide the panels.
 | 7 / 8 | Edge padding down / up |
 | Esc | Quit |
 
+## How the sand is drawn
+
+1. `HeightMap.lua` draws every rake stroke and rock into an offscreen canvas:
+   ridges and grooves in the red channel, rock domes in the green channel. It
+   is then blurred so grooves have rounded profiles.
+2. `shaders/sand.frag` draws that canvas. Per pixel it adds grain, shades the
+   slope against the sun, and steps toward the sun to find shadows.
+3. `shaders/rock.frag` draws each rock, lit from the same sun using the rock
+   domes in the height map.
+
+The height map and sand are only rebuilt when the garden or a sand setting
+changes. Sun Angle and Sun Height are in the Render section of the sidebar.
+
 In shape mode, the Topographic stamp draws rings around the rock nearest the
 click; the Contour Spacing slider sets the gap between rings.
 
@@ -41,6 +56,7 @@ click; the Contour Spacing slider sets the gap between rings.
 - `src/views/GardenView.lua`: drawing and the control panels
 - `src/controllers/GardenController.lua`: mouse and keyboard input
 - `src/utils/Renderer.lua`: loads shaders and draws sand and rocks
+- `src/utils/HeightMap.lua`: builds the height map the shaders read
 - `src/utils/RakePatterns.lua`: rake line shapes and cutting lines around rocks
 - `src/utils/PathGenerator.lua`: automatic patterns, not wired in yet
-- `shaders/*.frag`: sand and rock fragment shaders
+- `shaders/*.frag`: sand, rock and blur fragment shaders

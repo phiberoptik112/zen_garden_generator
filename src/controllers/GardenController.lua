@@ -11,6 +11,8 @@ local sliderSetters = {
     sand_grain_slider = "setSandGrainIntensity",
     sand_variation_slider = "setSandColorVariation",
     contour_spacing_slider = "setContourSpacing",
+    sun_angle_slider = "setSunAngle",
+    sun_height_slider = "setSunHeight",
 }
 
 function GardenController:new(model, view)
@@ -128,6 +130,10 @@ end
 function GardenController:keypressed(key)
     if key == "tab" then
         self.view:toggleUI()
+    elseif key == "f5" then
+        self.view:reloadShaders()
+    elseif key == "h" then
+        self.view:toggleHeightMap()
     elseif key == "r" then
         self.model:setSelectedTool("rock")
     elseif key == "k" then

@@ -12,6 +12,13 @@ uniform float weathering;
 uniform float textureScale; // pixels per noise unit; keeps texture size steady across rock sizes
 uniform vec2 seedOffset;    // per-rock offset so no two rocks share the same pattern
 
+// The garden's height map (see HeightMap.lua). Its green channel holds rock
+// height, so its slope gives each rock a rounded, domed shape to light.
+uniform Image heightMap;
+uniform vec2 gardenOrigin;  // where the garden's top-left corner is on screen
+uniform vec2 gardenSize;    // garden size in pixels
+uniform float rockHeight;   // pixels of height that green = 1 stands for
+
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
@@ -72,8 +79,18 @@ vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) 
     float crackNoise = ridgedNoise(uv * 16.0);
     float cracks = smoothstep(0.7, 0.9, crackNoise) * crackIntensity;
     
-    // Generate surface normal for lighting
-    vec3 surfaceNormal = generateNormal(uv, 4.0);
+    // Surface normal for lighting: the dome's slope from the height map, plus
+    // a little bumpiness from the noise texture.
+    vec2 huv = (screen_coords - gardenOrigin) / gardenSize;
+    vec2 texel = 1.0 / gardenSize;
+    float gL = Texel(heightMap, huv - vec2(texel.x, 0.0)).g;
+    float gR = Texel(heightMap, huv + vec2(texel.x, 0.0)).g;
+    float gN = Texel(heightMap, huv - vec2(0.0, texel.y)).g;
+    float gS = Texel(heightMap, huv + vec2(0.0, texel.y)).g;
+    vec3 bump = generateNormal(uv, 4.0);
+    vec3 surfaceNormal = normalize(vec3((gL - gR) * rockHeight * 0.5 + bump.x * 2.0,
+                                        (gN - gS) * rockHeight * 0.5 + bump.y * 2.0,
+                                        1.0));
     
     // Calculate lighting
     vec3 lightDir = normalize(-lightDirection);

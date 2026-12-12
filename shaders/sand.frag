@@ -1,10 +1,29 @@
-uniform float pixelSize;
+// Sand shader: turns the garden's height map into lit, grainy sand.
+//
+// The image being drawn (`tex`) IS the height map that HeightMap.lua builds:
+//   red   = sand surface, 0.5 is flat, higher is a ridge, lower is a groove
+//   green = rock height, 0 on open sand, up to 1 at a rock's peak
+// Because we draw an image, texture_coords (`uv` below) run 0..1 across it.
+//
+// Per pixel this shader does three things:
+//   1. grain:   noise gives the sand its speckled colour
+//   2. shading: the slope of the surface, compared with the sun's direction,
+//               makes one side of each groove bright and the other dark
+//   3. shadow:  step from this pixel toward the sun; if anything along the way
+//               is taller than the sun's ray, this pixel is in shadow
+
+uniform float pixelSize;       // 1 = smooth; larger values give a pixel-art look
 uniform float grainIntensity;
 uniform float colorVariation;
 uniform vec3 sandColor;
 uniform float noiseScale;
-uniform float time;
-uniform vec2 resolution;
+uniform vec2 resolution;       // height map size in pixels
+
+uniform vec3 sunDirection;     // unit vector toward the sun; x right, y down, z up
+uniform vec3 sunColor;
+uniform float ambientStrength; // light that reaches shadows (sky light)
+uniform float sandDepth;       // how many pixels of height the red range 0..1 spans
+uniform float rockHeight;      // how many pixels tall green = 1 is
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -13,74 +32,79 @@ float hash(vec2 p) {
 float noise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    
     float a = hash(i);
     float b = hash(i + vec2(1.0, 0.0));
     float c = hash(i + vec2(0.0, 1.0));
     float d = hash(i + vec2(1.0, 1.0));
-    
     vec2 u = f * f * (3.0 - 2.0 * f);
-    
     return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
 }
 
 float fbm(vec2 p) {
     float value = 0.0;
     float amplitude = 0.5;
-    float frequency = 1.0;
-    
     for (int i = 0; i < 4; i++) {
-        value += amplitude * noise(p * frequency);
+        value += amplitude * noise(p);
+        p *= 2.0;
         amplitude *= 0.5;
-        frequency *= 2.0;
     }
-    
     return value;
 }
 
-vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) {
-    // texture_coords is always (0,0) when drawing a plain rectangle, so use the
-    // pixel's position on the canvas instead, scaled to 0..1.
-    vec2 uv = screen_coords / resolution;
-    
-    // Pixelate
-    vec2 pixelatedUV = floor(uv * resolution / pixelSize) * pixelSize / resolution;
-    
-    // Generate noise for sand grains
-    vec2 noiseCoord = pixelatedUV * noiseScale;
-    float grain = fbm(noiseCoord + time * 0.01);
-    float microGrain = noise(noiseCoord * 8.0 + time * 0.02);
-    
-    // Add subtle movement to simulate wind
-    vec2 windOffset = vec2(sin(time * 0.05), cos(time * 0.03)) * 0.001;
-    float windNoise = noise(pixelatedUV * 16.0 + windOffset);
-    
-    // Combine noise layers
-    float combinedNoise = grain * 0.6 + microGrain * 0.3 + windNoise * 0.1;
-    
-    // Generate sand color variations
-    vec3 baseColor = sandColor;
-    vec3 darkVariation = baseColor * 0.8;
-    vec3 lightVariation = baseColor * 1.2;
-    
-    // Apply color variation based on noise
-    vec3 finalColor = mix(darkVariation, lightVariation, combinedNoise);
-    
-    // Add grain intensity
-    float grainFactor = 1.0 + (combinedNoise - 0.5) * grainIntensity;
-    finalColor *= grainFactor;
-    
-    // Add random speckles for individual grains
-    float speckle = hash(pixelatedUV * 100.0);
-    if (speckle > 0.95) {
-        finalColor = mix(finalColor, vec3(1.0), 0.3);
-    } else if (speckle < 0.05) {
-        finalColor = mix(finalColor, vec3(0.0), 0.2);
+// Total height in pixels at a point: sand surface plus any rock.
+float surfaceHeight(Image tex, vec2 uv) {
+    vec4 h = Texel(tex, uv);
+    return h.r * sandDepth + h.g * rockHeight;
+}
+
+vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen_coords) {
+    vec2 texel = 1.0 / resolution;
+
+    // --- 1. Grain -------------------------------------------------------
+    // Snap to blocks of pixelSize for the optional pixel-art look.
+    vec2 pixel = floor(uv * resolution / pixelSize) * pixelSize;
+    vec2 noiseCoord = pixel / resolution * noiseScale;
+    float grain = fbm(noiseCoord) * 0.7 + noise(noiseCoord * 8.0) * 0.3;
+    vec3 base = sandColor * (1.0 + (grain - 0.5) * (grainIntensity + colorVariation));
+    float speckle = hash(pixel);
+    if (speckle > 0.97) {
+        base = mix(base, vec3(1.0), 0.25);      // a bright grain
+    } else if (speckle < 0.03) {
+        base = mix(base, vec3(0.0), 0.2);       // a dark grain
     }
-    
-    // Apply color variation parameter
-    float variation = (combinedNoise - 0.5) * colorVariation;
-    finalColor = mix(baseColor, finalColor, 1.0 + variation);
-    
-    return vec4(finalColor, 1.0);
+
+    // --- 2. Shading from the slope ----------------------------------------
+    // Compare the heights left/right and above/below this pixel. The
+    // differences are the slope; a surface normal points "uphill-away".
+    float hL = Texel(tex, uv - vec2(texel.x, 0.0)).r;
+    float hR = Texel(tex, uv + vec2(texel.x, 0.0)).r;
+    float hN = Texel(tex, uv - vec2(0.0, texel.y)).r;
+    float hS = Texel(tex, uv + vec2(0.0, texel.y)).r;
+    vec3 normal = normalize(vec3((hL - hR) * sandDepth, (hN - hS) * sandDepth, 2.0));
+    float diffuse = max(dot(normal, sunDirection), 0.0);
+
+    // --- 3. Shadows --------------------------------------------------------
+    // Walk toward the sun. The sun's ray climbs `rise` pixels of height for
+    // every pixel walked; if the surface there pokes above the ray, the sun is
+    // blocked. Comparing softly (over 1.5 px of height) keeps edges smooth.
+    float h0 = surfaceHeight(tex, uv);
+    vec2 toSun = normalize(sunDirection.xy);
+    float rise = sunDirection.z / max(length(sunDirection.xy), 0.001);
+    float shadow = 1.0;
+    // 100 steps of 2 px: shadows up to 200 px long, enough for a low sun.
+    for (int i = 1; i <= 100; i++) {
+        float d = float(i) * 2.0;
+        vec2 p = uv + toSun * d * texel;
+        if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) {
+            break;
+        }
+        float blocker = surfaceHeight(tex, p) - (h0 + rise * d);
+        shadow = min(shadow, clamp(1.0 - blocker / 1.5, 0.0, 1.0));
+    }
+
+    // Combine. Divide by what flat, sunlit sand would get, so open sand keeps
+    // roughly its base colour and only slopes and shadows change it.
+    vec3 light = vec3(ambientStrength) + (1.0 - ambientStrength) * sunColor * diffuse * shadow;
+    float flatLight = ambientStrength + (1.0 - ambientStrength) * sunDirection.z;
+    return vec4(base * light / flatLight, 1.0);
 }

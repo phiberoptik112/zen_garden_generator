@@ -2,6 +2,7 @@ local GardenView = {}
 GardenView.__index = GardenView
 local UI = require('src/utils/UI')
 local Renderer = require('src/utils/Renderer')
+local HeightMap = require('src/utils/HeightMap')
 
 local SIDEBAR_WIDTH = 230
 local MARGIN = 10
@@ -27,18 +28,31 @@ function GardenView:new()
         print("Warning: Could not load shaders - " .. (error or "unknown error"))
     end
     
+    view.heightMap = HeightMap:new(GARDEN_WIDTH, GARDEN_HEIGHT)
+    view.renderer.heightMap = view.heightMap
+    
     return view
 end
 
 function GardenView:draw(model)
     self:updateRenderer(model)
-    self.renderer:drawSand(self.gardenX, self.gardenY)
+    if self.showHeightMap then
+        -- Debug view (H): the raw height map. Red = sand surface, green = rocks.
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.draw(self.heightMap.canvas, self.gardenX, self.gardenY)
+    else
+        self.renderer:drawSand(self.gardenX, self.gardenY)
+    end
     
     love.graphics.setColor(0.6, 0.5, 0.4)
     love.graphics.setLineWidth(2)
     love.graphics.rectangle("line", self.gardenX - 2, self.gardenY - 2, model.width + 4, model.height + 4)
     
-    self:drawRakePattern(model)
+    -- With the sand shader on, rake grooves are part of the lit sand. Without
+    -- it, fall back to drawing the rake lines on top.
+    if not model.renderSettings.useSandShader then
+        self:drawRakePattern(model)
+    end
     self:drawRocks(model)
     if self.showUI then
         self:drawUI(model)
@@ -68,6 +82,7 @@ function GardenView:layoutGarden()
 end
 
 function GardenView:drawRocks(model)
+    self.renderer.gardenOrigin = {self.gardenX, self.gardenY}
     for _, rock in ipairs(model.rocks) do
         local material = model.renderSettings.selectedRockMaterial
         if model.renderSettings.useRockShader then
@@ -244,6 +259,15 @@ function GardenView:buildSidebar(model)
              x = x0, y = y + 17, w = width, h = 13})
         y = y + 34
     end
+    -- Two half-width sliders side by side. Each arg: {id, text, value, min, max}.
+    local function sliderPair(a, b)
+        local half = (width - 10) / 2
+        for i, sl in ipairs({a, b}) do
+            add({kind = "slider", id = sl[1], text = sl[2], value = sl[3], min = sl[4], max = sl[5],
+                 x = x0 + (i - 1) * (half + 10), y = y + 17, w = half, h = 13})
+        end
+        y = y + 34
+    end
     
     header("Tools")
     grid({
@@ -301,10 +325,14 @@ function GardenView:buildSidebar(model)
         {id = "sand_shader_toggle", text = "Sand shader", active = model.renderSettings.useSandShader},
         {id = "rock_shader_toggle", text = "Rock shader", active = model.renderSettings.useRockShader},
     }, 2)
-    slider("sand_pixel_slider", "Pixel Size", model.renderSettings.sandPixelSize, 1, 16)
-    slider("sand_grain_slider", "Grain", model.renderSettings.sandGrainIntensity, 0, 1)
-    slider("sand_variation_slider", "Variation", model.renderSettings.sandColorVariation, 0, 1)
+    local rs = model.renderSettings
+    sliderPair({"sun_angle_slider", "Sun Angle", rs.sunAngle, 0, 360},
+               {"sun_height_slider", "Sun Height", rs.sunHeight, 5, 80})
+    sliderPair({"sand_grain_slider", "Grain", rs.sandGrainIntensity, 0, 1},
+               {"sand_variation_slider", "Variation", rs.sandColorVariation, 0, 1})
+    slider("sand_pixel_slider", "Pixel Size", rs.sandPixelSize, 1, 16)
     label("Tab: hide controls")
+    label("F5: reload shaders   H: height map")
     
     self.sidebarHeight = y - MARGIN + 4
     return widgets
@@ -358,24 +386,56 @@ function GardenView:getUIElementAt(x, y, model)
     return nil
 end
 
+-- A short string that changes whenever anything visible in the sand changes:
+-- rocks, rake strokes, sand settings or the sun. Comparing it each frame tells
+-- us when the height map and sand need redrawing.
+function GardenView:sandSignature(model)
+    local rs = model.renderSettings
+    local parts = {tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
+                   rs.sandColorVariation, rs.sunAngle, rs.sunHeight,
+                   #model.rakePattern, #model.progressiveStrokes}
+    local last = model.progressiveStrokes[#model.progressiveStrokes]
+    if last then
+        table.insert(parts, #last.segments)
+    end
+    for _, rock in ipairs(model.rocks) do
+        table.insert(parts, string.format("%.1f,%.1f,%.1f", rock.x, rock.y, rock.size))
+    end
+    return table.concat(parts, "|")
+end
+
 function GardenView:updateRenderer(model)
-    if self.renderer then
-        self.renderer:setSandParameter("pixelSize", model.renderSettings.sandPixelSize)
-        self.renderer:setSandParameter("grainIntensity", model.renderSettings.sandGrainIntensity)
-        self.renderer:setSandParameter("colorVariation", model.renderSettings.sandColorVariation)
-        
-        -- Rebuilding the sand canvas is expensive, so only do it when a setting changes.
-        local rs = model.renderSettings
-        local key = table.concat({tostring(rs.useSandShader), rs.sandPixelSize,
-                                  rs.sandGrainIntensity, rs.sandColorVariation}, "|")
-        if key ~= self.sandKey then
-            self.sandKey = key
-            local shader = self.renderer.sandShader
-            if not rs.useSandShader then self.renderer.sandShader = nil end
-            self.renderer:createSandTexture(model.width, model.height)
-            self.renderer.sandShader = shader
-        end
+    local rs = model.renderSettings
+    local renderer = self.renderer
+    renderer:setSandParameter("pixelSize", rs.sandPixelSize)
+    renderer:setSandParameter("grainIntensity", rs.sandGrainIntensity)
+    renderer:setSandParameter("colorVariation", rs.sandColorVariation)
+    renderer:setSun(rs.sunAngle, rs.sunHeight)
+    
+    -- Building the height map and lighting the sand are the expensive steps,
+    -- so only redo them when something changed.
+    local key = self:sandSignature(model)
+    if key ~= self.sandKey or self.forceRebuild then
+        self.sandKey = key
+        self.forceRebuild = false
+        self.heightMap:build(model, renderer)
+        local shader = renderer.sandShader
+        if not rs.useSandShader then renderer.sandShader = nil end
+        renderer:renderSand(self.heightMap)
+        renderer.sandShader = shader
     end
 end
+
+function GardenView:toggleHeightMap()
+    self.showHeightMap = not self.showHeightMap
+end
+
+-- Reload shaders from disk (F5), so shader edits show without restarting.
+function GardenView:reloadShaders()
+    local ok, err = pcall(function() self.renderer:loadShaders() end)
+    print(ok and "Shaders reloaded" or ("Shader error: " .. tostring(err)))
+    self.forceRebuild = true
+end
+
 
 return GardenView
