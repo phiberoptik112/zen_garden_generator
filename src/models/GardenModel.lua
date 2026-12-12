@@ -7,7 +7,14 @@ function GardenModel:new()
     model.width = 800
     model.height = 600
     model.rocks = {}
+    -- Rocks hovering above the sand: {x, y, z (height of centre), size, seed,
+    -- phase, period}. Only the generator makes these.
+    model.floatingRocks = {}
     model.rakePattern = {}
+    -- Raking order of the generated garden (Toolpath.lua), for ambient mode.
+    model.toolpath = nil
+    -- Goes up by one each time a garden is generated.
+    model.gardenId = 0
     model.selectedTool = "rock"
     model.dragging = false
     model.draggedRock = nil
@@ -62,6 +69,7 @@ function GardenModel:new()
         sandGrainIntensity = 0.3,
         sandColorVariation = 0.2,
         selectedRockMaterial = "granite",
+        showFloating = true,
         contourSpacing = 20  -- Default contour spacing
     }
     
@@ -91,6 +99,7 @@ function GardenModel:generateGarden(seed)
     seed = ((seed - 1) % MAX_SEED) + 1  -- wrap into 1..MAX_SEED
     self.generator.seed = seed
     self.generator.summary = GardenGenerator.generate(self, seed, self.generator.chaos)
+    self.gardenId = self.gardenId + 1
 end
 
 -- A garden from a fresh random seed.
@@ -367,6 +376,7 @@ end
 
 function GardenModel:clearAllRocks()
     self.rocks = {}
+    self.floatingRocks = {}
 end
 
 function GardenModel:setRockSize(size)
@@ -464,6 +474,10 @@ end
 
 function GardenModel:toggleSandShader()
     self.renderSettings.useSandShader = not self.renderSettings.useSandShader
+end
+
+function GardenModel:toggleFloating()
+    self.renderSettings.showFloating = not self.renderSettings.showFloating
 end
 
 function GardenModel:toggleRockShader()

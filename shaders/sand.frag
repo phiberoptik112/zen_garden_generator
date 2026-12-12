@@ -10,7 +10,9 @@
 //   2. shading: the slope of the surface, compared with the sun's direction,
 //               makes one side of each groove bright and the other dark
 //   3. shadow:  step from this pixel toward the sun; if anything along the way
-//               is taller than the sun's ray, this pixel is in shadow
+//               is taller than the sun's ray, this pixel is in shadow. A
+//               second, longer walk checks the floating rocks: they block the
+//               sun if the ray passes between their bottom and top.
 
 uniform float pixelSize;       // 1 = smooth; larger values give a pixel-art look
 uniform float grainIntensity;
@@ -24,6 +26,9 @@ uniform vec3 sunColor;
 uniform float ambientStrength; // light that reaches shadows (sky light)
 uniform float sandDepth;       // how many pixels of height the red range 0..1 spans
 uniform float rockHeight;      // how many pixels tall green = 1 is
+
+uniform Image floatMap;        // floating rocks from above; see floatmap.frag
+uniform float floatScale;      // pixels of height for 1.0 in the float map
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -102,9 +107,41 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen_coords) {
         shadow = min(shadow, clamp(1.0 - blocker / 1.5, 0.0, 1.0));
     }
 
+    // Floating rocks are high up, so their shadows land far away: walk up to
+    // 600 px in coarser 6 px steps. The ray is blocked where it passes
+    // between a rock's bottom and top; the soft edges (6 px of height) keep
+    // the coarse steps from showing.
+    for (int i = 1; i <= 100; i++) {
+        float d = float(i) * 6.0;
+        vec2 p = uv + toSun * d * texel;
+        if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) {
+            break;
+        }
+        vec4 f = Texel(floatMap, p);
+        float ray = h0 + rise * d;
+        float inside = smoothstep(f.r * floatScale - 6.0, f.r * floatScale + 6.0, ray)
+                     * (1.0 - smoothstep(f.g * floatScale - 6.0, f.g * floatScale + 6.0, ray));
+        shadow = min(shadow, 1.0 - inside * f.b);
+    }
+
+    // Sky light blocked by floating rocks: sand right under one sees less
+    // of the sky, so it's a little darker even when the sun's shadow falls
+    // elsewhere. Averaging the float map's coverage over two rings around
+    // this pixel (18 and 36 px out) gives a soft patch.
+    float occlusion = 0.0;
+    float spread = 18.0;
+    for (int i = 0; i < 12; i++) {
+        float a = float(i) * 0.5236;  // 30 degrees apart
+        vec2 dir = vec2(cos(a), sin(a));
+        occlusion += Texel(floatMap, uv + dir * spread * texel).b;
+        occlusion += Texel(floatMap, uv + dir * spread * 2.0 * texel).b;
+    }
+    occlusion = occlusion / 24.0 * 0.6;
+
     // Combine. Divide by what flat, sunlit sand would get, so open sand keeps
     // roughly its base colour and only slopes and shadows change it.
-    vec3 light = vec3(ambientStrength) + (1.0 - ambientStrength) * sunColor * diffuse * shadow;
+    vec3 light = vec3(ambientStrength * (1.0 - occlusion))
+               + (1.0 - ambientStrength) * sunColor * diffuse * shadow;
     float flatLight = ambientStrength + (1.0 - ambientStrength) * sunDirection.z;
     return vec4(base * light / flatLight, 1.0);
 }

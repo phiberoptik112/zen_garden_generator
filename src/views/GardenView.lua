@@ -4,6 +4,8 @@ local UI = require('src/utils/UI')
 local Renderer = require('src/utils/Renderer')
 local HeightMap = require('src/utils/HeightMap')
 local IsoView = require('src/utils/IsoView')
+local FloatingRocks = require('src/utils/FloatingRocks')
+local DayCycle = require('src/utils/DayCycle')
 
 local SIDEBAR_WIDTH = 230
 local MARGIN = 10
@@ -25,8 +27,9 @@ function GardenView:new()
     view.sceneCanvas:setMipmapFilter("linear")
     view:layoutGarden()
     
-    -- Settings the sand canvas was last built with; rebuilt only when these change.
-    view.sandKey = nil
+    -- Signatures the height map and lit sand were last built from (see
+    -- groundSignature and lightSignature); they're rebuilt only on a change.
+    view.groundKey, view.lightKey = nil, nil
     
     view.renderer = Renderer:new()
     
@@ -40,35 +43,197 @@ function GardenView:new()
     
     view.heightMap = HeightMap:new(GARDEN_WIDTH, GARDEN_HEIGHT)
     view.renderer.heightMap = view.heightMap
+    view.floats = FloatingRocks:new(GARDEN_WIDTH, GARDEN_HEIGHT)
+    view.renderer.floatMap = view.floats.map
+    view.renderer.floatScale = FloatingRocks.FLOAT_SCALE
+    
+    -- Backdrop gradient; its colours follow the time of day.
+    view.sky = love.graphics.newMesh(4, "fan", "dynamic")
+    -- When the mouse or keyboard was last used; hints fade after a while.
+    view.lastInput = love.timer.getTime()
     
     return view
 end
 
+-- Called on any mouse or key input: bring the hint and cursor back.
+function GardenView:noteInput()
+    self.lastInput = love.timer.getTime()
+    love.mouse.setVisible(true)
+end
+
+-- Light for this frame. In ambient mode it comes from the day cycle; once
+-- ambient mode stops, the last light stays (the sun sliders still work).
+function GardenView:lighting(model)
+    local renderer = self.renderer
+    local a = model.ambient
+    local materialId = model.renderSettings.selectedRockMaterial
+    return {
+        sun = renderer.sun,
+        sunColor = renderer.lightColor,
+        ambient = renderer.ambientStrength,
+        material = renderer.rockMaterials[materialId] or renderer.rockMaterials.granite,
+        sandColor = renderer.sandParams.sandColor,
+        tint = (a and a.light) and a.light.tint or {1, 1, 1},
+    }
+end
+
+function GardenView:drawSky(model)
+    local a = model.ambient
+    local top = (a and a.light) and a.light.skyTop or {0.05, 0.05, 0.06}
+    local bottom = (a and a.light) and a.light.skyBottom or {0.12, 0.12, 0.13}
+    local w, h = love.graphics.getDimensions()
+    self.sky:setVertices({
+        {0, 0, 0, 0, top[1], top[2], top[3], 1},
+        {w, 0, 0, 0, top[1], top[2], top[3], 1},
+        {w, h, 0, 0, bottom[1], bottom[2], bottom[3], 1},
+        {0, h, 0, 0, bottom[1], bottom[2], bottom[3], 1},
+    })
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.draw(self.sky)
+end
+
+-- The rake, while ambient mode is raking or smoothing. It's drawn in garden
+-- coordinates: a bar across the direction of travel with tines down to the
+-- sand, and a long handle reaching forward and up toward the (unseen)
+-- gardener pulling it. Lifted, it floats a little above the sand. Its shadow
+-- is the same lines flattened onto the sand, pushed away from the sun.
+function GardenView:drawRake(model)
+    local a = model.ambient
+    local head = a and a.active and a.head
+    if not head then return end
+    love.graphics.push("all")
+    local iso = self.isometric
+    if iso then
+        self.iso:applyTransform()
+    else
+        love.graphics.translate(self.gardenX, self.gardenY)
+    end
+    local sun = self.renderer.sun
+    local sx, sy = sun[1] / math.max(sun[3], 0.2), sun[2] / math.max(sun[3], 0.2)
+    -- Garden point at height z to the drawing plane; shadow = true drops it
+    -- onto the sand along the sun's rays instead.
+    local function at(x, y, z, shadow)
+        if shadow then
+            return x - sx * z, y - sy * z
+        end
+        if iso then return x - z, y - z end
+        return x, y
+    end
+
+    -- Stay on the board at the ends of a pass.
+    local x = math.max(4, math.min(model.width - 4, head.x))
+    local y = math.max(4, math.min(model.height - 4, head.y))
+    local lift = head.lifted and 10 or 0
+    local px, py = -head.dy, head.dx  -- across the direction of travel
+    local half = head.width / 2 + 3
+    local barZ = lift + 6
+    local ax, ay = x + px * half, y + py * half
+    local bx, by = x - px * half, y - py * half
+    local hx, hy = x + head.dx * 110, y + head.dy * 110
+    local lines = {}  -- {x1, y1, z1, x2, y2, z2, width, wood shade}
+    table.insert(lines, {x, y, barZ, hx, hy, barZ + 95, 3.5, 0.55})
+    if head.flat then
+        -- Smoothing with the flat back of the rake: a broad board.
+        table.insert(lines, {ax, ay, lift + 2, bx, by, lift + 2, 6, 0.42})
+    else
+        table.insert(lines, {ax, ay, barZ, bx, by, barZ, 5, 0.42})
+        local tines = math.max(2, math.floor(head.width / 5))
+        for k = 0, tines do
+            local f = k / tines
+            local tx, ty = ax + (bx - ax) * f, ay + (by - ay) * f
+            table.insert(lines, {tx, ty, barZ, tx, ty, lift, 2, 0.36})
+        end
+    end
+
+    local t = a.light and a.light.tint or {1, 1, 1}
+    -- The shadow fades with the light, and as the sun gets low (when it
+    -- would stretch right across the garden).
+    local strength = math.min(1, (a.light and a.light.lightColor[1] or 1) * 1.2)
+                   * math.max(0, math.min(1, (sun[3] - 0.2) / 0.25))
+    -- Shadows only fall on the sand: a stencil of the garden's outline masks
+    -- out anything that would land past its edge.
+    love.graphics.stencil(function()
+        love.graphics.rectangle("fill", 0, 0, model.width, model.height)
+    end, "replace", 1)
+    for pass = 1, 2 do
+        local shadow = pass == 1
+        if shadow then
+            love.graphics.setStencilTest("equal", 1)
+        else
+            love.graphics.setStencilTest()
+        end
+        for _, l in ipairs(lines) do
+            if shadow then
+                love.graphics.setColor(0.1, 0.08, 0.05, 0.28 * strength)
+            else
+                love.graphics.setColor(l[8] * t[1], l[8] * 0.76 * t[2], l[8] * 0.47 * t[3])
+            end
+            love.graphics.setLineWidth(l[7])
+            local x1, y1 = at(l[1], l[2], l[3], shadow)
+            local x2, y2 = at(l[4], l[5], l[6], shadow)
+            love.graphics.line(x1, y1, x2, y2)
+        end
+    end
+    love.graphics.pop()
+end
+
 function GardenView:draw(model)
     self:updateRenderer(model)
+    self:drawSky(model)
+    local renderer = self.renderer
+    local light = self:lighting(model)
     if self.isometric then
-        local renderer = self.renderer
-        local materialId = model.renderSettings.selectedRockMaterial
         self.iso:draw(self.sceneCanvas, self.heightMap, renderer.isoShader,
-                      HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT, {
-                          sun = renderer.sun,
-                          sunColor = renderer.lightColor,
-                          ambient = renderer.ambientStrength,
-                          material = renderer.rockMaterials[materialId] or renderer.rockMaterials.granite,
-                      })
+                      HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT * renderer.rockScale, light)
+        self.floats:draw(model, renderer.floatShader, self.iso, nil, nil, light)
     else
         self:drawTopDown(model)
+        -- Time-of-day tint: multiply the garden by it.
+        love.graphics.push("all")
+        love.graphics.setBlendMode("multiply", "premultiplied")
+        love.graphics.setColor(light.tint[1], light.tint[2], light.tint[3], 1)
+        love.graphics.rectangle("fill", self.gardenX, self.gardenY, model.width, model.height)
+        love.graphics.pop()
+        self.floats:draw(model, renderer.floatShader, nil, self.gardenX, self.gardenY, light)
     end
+    self:drawRake(model)
     if self.showUI then
         self:drawUI(model)
     else
-        love.graphics.setColor(1, 1, 1, 0.5)
-        local gen = model.generator
-        local seedText = gen.seed and string.format("Seed %d (%s)   ", gen.seed, gen.summary.style) or ""
-        love.graphics.print(seedText .. "N: new garden   [ ]: nearby seeds   Tab: show controls",
-                            10, love.graphics.getHeight() - 22)
-        love.graphics.setColor(1, 1, 1)
+        self:drawHint(model)
     end
+end
+
+-- Status and keys along the bottom. They fade out a few seconds after the
+-- last input (and the cursor hides in fullscreen), leaving just the garden.
+function GardenView:drawHint(model)
+    local idle = love.timer.getTime() - self.lastInput
+    local alpha = 0.6 * math.max(0, math.min(1, 1 - (idle - 5) / 1.5))
+    if idle > 6.5 and love.window.getFullscreen() then
+        love.mouse.setVisible(false)
+    end
+    if alpha <= 0 then return end
+    local gen = model.generator
+    local a = model.ambient
+    local parts = {}
+    if gen.seed then
+        local s = gen.summary
+        table.insert(parts, string.format("Seed %d   %s lines   %d floating", gen.seed, s.style, s.floating or 0))
+    end
+    if a and a.light then
+        table.insert(parts, DayCycle.clock(a.time))
+    end
+    if a and a.active then
+        table.insert(parts, a.phase .. (a.speed ~= 1 and string.format("  (%gx)", a.speed) or ""))
+    elseif a then
+        table.insert(parts, "paused")
+    end
+    local h = love.graphics.getHeight()
+    love.graphics.setColor(1, 1, 1, alpha)
+    love.graphics.print(table.concat(parts, "   ·   "), 10, h - 40)
+    love.graphics.print("Space: pause/live   N: new garden   [ ]: nearby seeds   - =: speed   "
+                        .. "F11: fullscreen   Tab: controls", 10, h - 22)
+    love.graphics.setColor(1, 1, 1)
 end
 
 -- The straight-down view: sand canvas, then rocks drawn on top.
@@ -122,6 +287,15 @@ function GardenView:toggleUI()
     self:layoutGarden()
 end
 
+-- The window changed size or went fullscreen. Lay out again, and redraw the
+-- offscreen images from scratch: some systems drop their contents when the
+-- window is recreated. Mid-reveal, the grooves drawn so far are redrawn too.
+function GardenView:onResize()
+    self:layoutGarden()
+    self.mode = nil
+    self.forceRebuild = true
+end
+
 function GardenView:toggleIsometric()
     self.isometric = not self.isometric
 end
@@ -144,10 +318,12 @@ end
 
 function GardenView:drawRocks(model)
     self.renderer.gardenOrigin = {self.gardenX, self.gardenY}
+    -- Rocks fade as they sink in ambient mode (rockScale goes to 0).
+    local alpha = math.min(1, self.renderer.rockScale * 1.5)
     for _, rock in ipairs(model.rocks) do
         local material = model.renderSettings.selectedRockMaterial
         if model.renderSettings.useRockShader then
-            self.renderer:drawRock(self.gardenX + rock.x, self.gardenY + rock.y, rock.size / 2, material, rock.seed)
+            self.renderer:drawRock(self.gardenX + rock.x, self.gardenY + rock.y, rock.size / 2, material, rock.seed, alpha)
         else
             love.graphics.setColor(rock.color)
             love.graphics.circle("fill", self.gardenX + rock.x, self.gardenY + rock.y, rock.size / 2)
@@ -334,7 +510,8 @@ function GardenView:buildSidebar(model)
     grid({
         {id = "rock_tool", text = "Rock", active = model.selectedTool == "rock"},
         {id = "rake_tool", text = "Rake", active = model.selectedTool == "rake"},
-    }, 2)
+        {id = "ambient_toggle", text = "Living", active = model.ambient and model.ambient.active},
+    }, 3)
     grid({
         {id = "generate_garden", text = "New", kind = "button"},
         {id = "clear_patterns", text = "Clear", kind = "button"},
@@ -393,15 +570,16 @@ function GardenView:buildSidebar(model)
     grid({
         {id = "sand_shader_toggle", text = "Sand", active = model.renderSettings.useSandShader},
         {id = "rock_shader_toggle", text = "Rocks", active = model.renderSettings.useRockShader},
+        {id = "floating_toggle", text = "Floating", active = model.renderSettings.showFloating},
         {id = "iso_toggle", text = "Iso view", active = self.isometric},
-    }, 3)
+    }, 2)
     local rs = model.renderSettings
     sliderPair({"sun_angle_slider", "Sun Angle", rs.sunAngle, 0, 360},
                {"sun_height_slider", "Sun Height", rs.sunHeight, 5, 80})
     sliderPair({"sand_grain_slider", "Grain", rs.sandGrainIntensity, 0, 1},
                {"sand_variation_slider", "Variation", rs.sandColorVariation, 0, 1})
     slider("sand_pixel_slider", "Pixel Size", rs.sandPixelSize, 1, 16)
-    label("Tab: hide controls")
+    label("Tab hide  Space living  - = speed")
     label("N new  [ ] seeds  V view  H height")
     
     self.sidebarHeight = y - MARGIN + 4
@@ -468,16 +646,11 @@ function GardenView:getUIElementAt(x, y, model)
     return nil
 end
 
--- A short string that changes whenever anything visible in the sand changes:
--- rocks, rake strokes, sand settings or the sun. Comparing it each frame tells
--- us when the height map and sand need redrawing.
-function GardenView:sandSignature(model)
-    local rs = model.renderSettings
-    local parts = {tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
-                   rs.sandColorVariation, rs.sunAngle, rs.sunHeight,
-                   rs.selectedRockMaterial, tostring(rs.useRockShader),
-                   tostring(self.showHeightMap),
-                   #model.rakePattern, #model.progressiveStrokes}
+-- A short string that changes whenever the shape of the garden changes:
+-- rocks or rake strokes. Comparing it each frame tells us when the height
+-- map needs redrawing.
+function GardenView:groundSignature(model)
+    local parts = {model.gardenId, #model.rakePattern, #model.progressiveStrokes}
     local last = model.progressiveStrokes[#model.progressiveStrokes]
     if last then
         table.insert(parts, #last.segments)
@@ -488,21 +661,107 @@ function GardenView:sandSignature(model)
     return table.concat(parts, "|")
 end
 
+-- Changes whenever the lit sand would look different without the shape
+-- changing: sand settings, sun and light, rock height, floating rocks.
+function GardenView:lightSignature(model)
+    local rs = model.renderSettings
+    local r = self.renderer
+    return table.concat({tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
+        rs.sandColorVariation, string.format("%.3f,%.3f", rs.sunAngle, rs.sunHeight),
+        string.format("%.3f,%.3f,%.3f,%.3f", r.lightColor[1], r.lightColor[2], r.lightColor[3],
+                      r.ambientStrength),
+        string.format("%.3f", r.rockScale),
+        rs.selectedRockMaterial, tostring(rs.useRockShader), tostring(self.showHeightMap),
+        FloatingRocks.signature(model)}, "|")
+end
+
+-- Ambient mode reveals the garden a few chunks at a time behind the rake.
+-- self.reveal remembers how far this view has drawn; model.ambient.reveal
+-- says how far the rake has got. Returns true if the height map changed.
+function GardenView:advanceReveal(model)
+    local rv = model.ambient.reveal
+    local cur = self.reveal
+    local changed = false
+    if self.mode ~= "reveal" or not cur or cur.id ~= rv.id then
+        if rv.base == "flat" then
+            self.heightMap:beginFlat(model, self.renderer)
+        elseif self.mode ~= "static" and self.mode ~= "reveal" then
+            self.heightMap:build(model, self.renderer)  -- nothing drawn yet
+        end
+        cur = {id = rv.id, pass = 1, chunk = 0}
+        self.reveal = cur
+        changed = true
+    end
+
+    local passes = rv.passes
+    local batch = {}
+    while cur.pass <= #passes do
+        local chunks = passes[cur.pass].chunks
+        local limit
+        if cur.pass < rv.passIndex then
+            limit = math.huge
+        elseif cur.pass == rv.passIndex then
+            limit = rv.p
+        else
+            break
+        end
+        while cur.chunk < #chunks and chunks[cur.chunk + 1].p <= limit do
+            cur.chunk = cur.chunk + 1
+            batch[#batch + 1] = chunks[cur.chunk]
+        end
+        if cur.pass < rv.passIndex then
+            cur.pass, cur.chunk = cur.pass + 1, 0
+        else
+            break
+        end
+    end
+    if #batch > 0 then
+        self.heightMap:addChunks(batch, passes[1].profile, self.renderer)
+        changed = true
+    end
+    return changed
+end
+
 function GardenView:updateRenderer(model)
     local rs = model.renderSettings
     local renderer = self.renderer
+    local a = model.ambient
     renderer:setSandParameter("pixelSize", rs.sandPixelSize)
     renderer:setSandParameter("grainIntensity", rs.sandGrainIntensity)
     renderer:setSandParameter("colorVariation", rs.sandColorVariation)
     renderer:setSun(rs.sunAngle, rs.sunHeight)
+    if a and a.light then
+        renderer:setLighting(a.light.lightColor, a.light.ambient)
+    end
+    renderer.rockScale = (a and a.active) and a.rockScale or 1
+    if model.gardenId ~= self.prunedId then
+        self.prunedId = model.gardenId
+        self.floats:prune(model.floatingRocks)
+    end
     
-    -- Building the height map and lighting the sand are the expensive steps,
-    -- so only redo them when something changed.
-    local key = self:sandSignature(model)
-    if key ~= self.sandKey or self.forceRebuild then
-        self.sandKey = key
+    -- The height map: drawn bit by bit behind the rake in ambient mode,
+    -- otherwise rebuilt whole when the garden's shape changes.
+    local changed = false
+    if a and a.active and a.reveal then
+        changed = self:advanceReveal(model)
+        self.mode = "reveal"
+    else
+        local key = self:groundSignature(model)
+        if key ~= self.groundKey or self.mode ~= "static" or self.forceRebuild then
+            self.groundKey = key
+            self.heightMap:build(model, renderer)
+            changed = true
+        end
+        self.mode = "static"
+    end
+    
+    -- Lighting the sand is the other expensive step; redo it when the shape
+    -- or the light changed (every frame while the sun moves).
+    local lightKey = self:lightSignature(model)
+    if changed or lightKey ~= self.lightKey or self.forceRebuild then
+        self.lightKey = lightKey
         self.forceRebuild = false
-        self.heightMap:build(model, renderer)
+        self.floats:buildMap(model, renderer.floatMapShader)
         local shader = renderer.sandShader
         if not rs.useSandShader then renderer.sandShader = nil end
         renderer:renderSand(self.heightMap)

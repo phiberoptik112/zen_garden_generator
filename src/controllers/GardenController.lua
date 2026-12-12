@@ -16,10 +16,11 @@ local sliderSetters = {
     chaos_slider = "setChaos",
 }
 
-function GardenController:new(model, view)
+function GardenController:new(model, view, ambient)
     local controller = setmetatable({}, GardenController)
     controller.model = model
     controller.view = view
+    controller.ambient = ambient
     controller.lastRakeX = nil
     controller.lastRakeY = nil
     controller.raking = false
@@ -27,6 +28,21 @@ function GardenController:new(model, view)
 end
 
 function GardenController:update(dt)
+    if self.ambient then
+        self.ambient:update(dt)
+    end
+end
+
+-- Editing the garden by hand stops ambient mode, leaving the garden finished.
+function GardenController:stopAmbient()
+    if self.ambient then
+        self.ambient:stop()
+    end
+end
+
+function GardenController:toggleFullscreen()
+    love.window.setFullscreen(not love.window.getFullscreen(), "desktop")
+    self.view:onResize()
 end
 
 function GardenController:mousepressed(x, y, button, istouch, presses)
@@ -40,11 +56,13 @@ function GardenController:mousepressed(x, y, button, istouch, presses)
         end
     end
     
+    self.view:noteInput()
     if not self.view:isInGarden(x, y, self.model) then
         return
     end
     
     local gardenX, gardenY = self.view:screenToGarden(x, y)
+    self:stopAmbient()
     
     if self.model.selectedTool == "rock" and button == 1 then
         local rockIndex, rock = self.model:getRockAt(gardenX, gardenY)
@@ -91,6 +109,7 @@ function GardenController:mousereleased(x, y, button, istouch, presses)
 end
 
 function GardenController:mousemoved(x, y, dx, dy, istouch)
+    self.view:noteInput()
     self.model:updateMousePosition(x, y)
     self.model:updateUIMousePosition(x, y)
     
@@ -129,7 +148,20 @@ function GardenController:mousemoved(x, y, dx, dy, istouch)
 end
 
 function GardenController:keypressed(key)
-    if key == "tab" then
+    self.view:noteInput()
+    local cmd = love.keyboard.isDown("lgui", "rgui")
+    local alt = love.keyboard.isDown("lalt", "ralt")
+    if key == "f11" or (key == "f" and cmd) or (key == "return" and alt) then
+        self:toggleFullscreen()
+    elseif key == "space" then
+        if self.ambient then self.ambient:toggle() end
+    elseif key == "=" or key == "kp+" then
+        if self.ambient then self.ambient:changeSpeed(2) end
+    elseif key == "-" or key == "kp-" then
+        if self.ambient then self.ambient:changeSpeed(0.5) end
+    elseif key == "o" then
+        self.model:toggleFloating()
+    elseif key == "tab" then
         self.view:toggleUI()
     elseif key == "f5" then
         self.view:reloadShaders()
@@ -148,11 +180,14 @@ function GardenController:keypressed(key)
     elseif key == "k" then
         self.model:setSelectedTool("rake")
     elseif key == "c" then
+        self:stopAmbient()
         self.model:clearRakePattern()
     elseif key == "g" then
+        self:stopAmbient()
         local count = math.min(10, self.model.rockSettings.maxRocks - #self.model.rocks)
         self.model:generateRandomRocks(count)
     elseif key == "x" then
+        self:stopAmbient()
         self.model:clearAllRocks()
     elseif key == "1" then
         local newSize = self.model.rockSettings.currentSize - 5
@@ -194,7 +229,12 @@ function GardenController:handleUIClick(element, x, y)
         self.model:setSelectedTool("rock")
     elseif element == "rake_tool" then
         self.model:setSelectedTool("rake")
+    elseif element == "ambient_toggle" then
+        if self.ambient then self.ambient:toggle() end
+    elseif element == "floating_toggle" then
+        self.model:toggleFloating()
     elseif element == "clear_patterns" then
+        self:stopAmbient()
         self.model:clearRakePattern()
     elseif element == "generate_garden" then
         self.model:newGarden()
@@ -202,6 +242,7 @@ function GardenController:handleUIClick(element, x, y)
         local count = math.min(10, self.model.rockSettings.maxRocks - #self.model.rocks)
         self.model:generateRandomRocks(count)
     elseif element == "clear_rocks" then
+        self:stopAmbient()
         self.model:clearAllRocks()
     elseif element:match("^pattern_mode_") then
         local mode = element:match("^pattern_mode_(.+)")
@@ -230,6 +271,10 @@ function GardenController:handleUIClick(element, x, y)
     elseif element == "iso_toggle" then
         self.view:toggleIsometric()
     elseif sliderSetters[element] then
+        -- The day cycle moves the sun; taking the sun by hand stops it.
+        if element == "sun_angle_slider" or element == "sun_height_slider" then
+            self:stopAmbient()
+        end
         -- Jump to the click point, then keep following the mouse while held.
         self.model:setDraggingSlider(element)
         self:handleSliderDrag(element, x)

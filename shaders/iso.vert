@@ -14,6 +14,7 @@ uniform Image heightMap;   // same map the sand shader reads
 uniform float sandDepth;   // pixels of height for the red channel's 0..1 range
 uniform float rockHeight;  // pixels of height for green = 1
 uniform float heightScale; // exaggerate (>1) or flatten (<1) the relief
+uniform float depthRange;  // scales depth; must match float.vert
 
 varying float vHeight;     // passed on to iso.frag; interpolated across triangles
 
@@ -21,6 +22,10 @@ vec4 position(mat4 transform_projection, vec4 vertex_position) {
     vec4 h = Texel(heightMap, VertexTexCoord.xy);
     float z = ((h.r - 0.5) * sandDepth + h.g * rockHeight) * heightScale;
     vHeight = z;
+    // Depth for the depth test against floating rocks: see float.vert.
+    float nearness = vertex_position.x + vertex_position.y + z;
     vertex_position.xy -= vec2(z, z);
-    return transform_projection * vertex_position;
+    vec4 pos = transform_projection * vertex_position;
+    pos.z = 1.0 - 2.0 * clamp(nearness / depthRange, 0.0, 1.0);
+    return pos;
 }

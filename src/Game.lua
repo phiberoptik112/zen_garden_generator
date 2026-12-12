@@ -1,16 +1,23 @@
 local GardenController = require('src/controllers/GardenController')
 local GardenView = require('src/views/GardenView')
 local GardenModel = require('src/models/GardenModel')
+local AmbientController = require('src/controllers/AmbientController')
 
 local Game = {}
 
 function Game:load()
     self.model = GardenModel:new()
     self.view = GardenView:new()
-    self.controller = GardenController:new(self.model, self.view)
+    self.ambient = AmbientController:new(self.model)
+    self.controller = GardenController:new(self.model, self.view, self.ambient)
     
-    -- Ambient first: open on a freshly composed garden.
+    -- Ambient first: open on a freshly composed garden that rakes itself.
+    self.ambient:start()
     self.model:newGarden()
+end
+
+function Game:resize(w, h)
+    self.view:onResize()
 end
 
 function Game:update(dt)

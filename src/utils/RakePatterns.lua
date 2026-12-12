@@ -176,6 +176,15 @@ function RakePatterns.splitSegmentAroundRocks(segment, rocks)
     return pieces
 end
 
+-- A piece of `segment` with new end points. Copies every other field (thickness,
+-- and the tags the self-raking animation uses) so cutting keeps them.
+local function piece(segment, x1, y1, x2, y2)
+    local p = {}
+    for k, v in pairs(segment) do p[k] = v end
+    p.x1, p.y1, p.x2, p.y2 = x1, y1, x2, y2
+    return p
+end
+
 function RakePatterns.splitSegmentAroundRock(segment, rock)
     local segments = {}
     local buffer = 5
@@ -202,21 +211,13 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
         if t1 > 0 then
             local x = segment.x1 + t1 * (segment.x2 - segment.x1)
             local y = segment.y1 + t1 * (segment.y2 - segment.y1)
-            table.insert(segments, {
-                x1 = segment.x1, y1 = segment.y1,
-                x2 = x, y2 = y,
-                thickness = segment.thickness
-            })
+            table.insert(segments, piece(segment, segment.x1, segment.y1, x, y))
         end
         
         if t2 < 1 then
             local x = segment.x1 + t2 * (segment.x2 - segment.x1)
             local y = segment.y1 + t2 * (segment.y2 - segment.y1)
-            table.insert(segments, {
-                x1 = x, y1 = y,
-                x2 = segment.x2, y2 = segment.y2,
-                thickness = segment.thickness
-            })
+            table.insert(segments, piece(segment, x, y, segment.x2, segment.y2))
         end
     else
         local t = intersections[1].t
@@ -229,17 +230,9 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
             local startOutside = (segment.x1 - rock.x)^2 + (segment.y1 - rock.y)^2 >= radius * radius
             
             if startOutside then
-                table.insert(segments, {
-                    x1 = segment.x1, y1 = segment.y1,
-                    x2 = x, y2 = y,
-                    thickness = segment.thickness
-                })
+                table.insert(segments, piece(segment, segment.x1, segment.y1, x, y))
             else
-                table.insert(segments, {
-                    x1 = x, y1 = y,
-                    x2 = segment.x2, y2 = segment.y2,
-                    thickness = segment.thickness
-                })
+                table.insert(segments, piece(segment, x, y, segment.x2, segment.y2))
             end
         else
             table.insert(segments, segment)

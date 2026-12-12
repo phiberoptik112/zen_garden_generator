@@ -6,11 +6,17 @@
 --   * rings of raking ripple out around each group
 --   * parallel lines fill the rest, either stopping at the outer ring
 --     (traditional) or flowing around it
+--   * a few rocks float above the sand, grouped by the same rules and placed
+--     in the spaces the sand groups leave
+--
+-- Besides the finished strokes, it records the order a rake would draw them
+-- in (see Toolpath.lua), which ambient mode animates.
 --
 -- The same seed and chaos always give the same garden. Chaos (0..1) loosens
 -- the rules: placement drifts, even-sized groups appear, sizes vary more and
 -- flowing lines become likelier.
 local RakePatterns = require('src/utils/RakePatterns')
+local Toolpath = require('src/utils/Toolpath')
 
 local GardenGenerator = {}
 
@@ -81,16 +87,17 @@ local function pickAnchors(rng, count, w, h, chaos)
     return anchors
 end
 
--- Place one group around (ax, ay). `importance` (0..1) makes earlier groups'
--- main rocks bigger. Companions sit close to the main rock at uneven angles,
--- so a group of three forms a scalene triangle rather than a row.
-local function placeGroup(model, rng, ax, ay, size, importance, chaos)
+-- Place one group around (ax, ay). `opts.mainSize` is the main rock's
+-- diameter before jitter; `opts.place(x, y, size)` adds a rock and returns it,
+-- or nil if the spot isn't allowed. Companions sit close to the main rock at
+-- uneven angles, so a group of three forms a scalene triangle rather than a row.
+local function placeGroup(rng, ax, ay, size, chaos, opts)
     local rocks = {}
     local spread = 0.15 + 0.35 * chaos
-    local mainSize = math.floor(lerp(46, 78, importance) * (1 + (rng:random() * 2 - 1) * spread))
+    local mainSize = math.floor(opts.mainSize * (1 + (rng:random() * 2 - 1) * spread))
 
     local function try(x, y, s)
-        local rock = model:addRock(x, y, s)
+        local rock = opts.place(x, y, s)
         if rock then
             rock.seed = rng:random() * 1000  -- shape and texture follow the garden seed
             table.insert(rocks, rock)
@@ -110,14 +117,14 @@ local function placeGroup(model, rng, ax, ay, size, importance, chaos)
     local angle = rng:random() * math.pi * 2
     for k = 2, size do
         local scale = lerp(0.35, 0.65, rng:random()) * (k <= 3 and 1 or 0.75)
-        local s = math.max(model.rockSettings.minSize, math.floor(mainSize * scale))
+        local s = math.max(opts.minSize, math.floor(mainSize * scale))
         local turn = math.rad(rng:random(70, 150))
         for attempt = 1, 16 do
             -- The first two companions hug the main rock; later ones may hug
             -- any rock already in the group.
             local base = (k <= 3) and main or rocks[rng:random(1, #rocks)]
             local a = angle + (k - 1) * turn + attempt * 0.4
-            local d = base.size / 2 + s / 2 + model.rockSettings.minDistance + rng:random(2, 10)
+            local d = base.size / 2 + s / 2 + opts.gap + rng:random(2, 10)
             if try(base.x + math.cos(a) * d, base.y + math.sin(a) * d, s) then
                 break
             end
@@ -186,7 +193,10 @@ local function flowingLine(y, w, zones, margin, thickness, out)
             emit(xa, pa, xm, pm, depth + 1)
             emit(xm, pm, xb, pb, depth + 1)
         else
-            table.insert(out, {x1 = pa[1], y1 = pa[2], x2 = pb[1], y2 = pb[2], thickness = thickness})
+            -- u: the unbent x this piece came from, so the animation knows
+            -- when the rake passes it.
+            table.insert(out, {x1 = pa[1], y1 = pa[2], x2 = pb[1], y2 = pb[2],
+                               thickness = thickness, u = (xa + xb) / 2})
         end
     end
     local prevX, prev = -10, {point(-10)}
@@ -198,12 +208,25 @@ local function flowingLine(y, w, zones, margin, thickness, out)
 end
 
 -- Parallel raking across the whole garden, one rake pass every `band` px.
+-- Returns all the segments, and the passes in raking order: top to bottom,
+-- alternating direction like a gardener walking back and forth.
 local function backgroundLines(model, profile, band, zones, flow)
     local w, h = model.width, model.height
     local margin = 6
     local half = math.floor(profile.length / profile.spacing / 2)
-    local segments = {}
+    local stops = {}
+    if not flow then
+        -- Traditional: straight lines stop just short of each group's rings.
+        for _, z in ipairs(zones) do
+            table.insert(stops, obstacle(z.x, z.y, zoneOuter(z) + margin))
+        end
+    end
+    local warp = flow and function(x, y) return bend(x, y, zones, margin) end or nil
+
+    local all, passes = {}, {}
+    local row = 0
     for y = band / 2, h + band / 2, band do
+        local segments = {}
         for i = -half, half do
             local ty = y + i * profile.spacing
             if flow then
@@ -212,16 +235,112 @@ local function backgroundLines(model, profile, band, zones, flow)
                 table.insert(segments, {x1 = -10, y1 = ty, x2 = w + 10, y2 = ty, thickness = profile.thickness})
             end
         end
-    end
-    if not flow then
-        -- Traditional: straight lines stop just short of each group's rings.
-        local stops = {}
-        for _, z in ipairs(zones) do
-            table.insert(stops, obstacle(z.x, z.y, zoneOuter(z) + margin))
-        end
         segments = RakePatterns.avoidObstacles(segments, stops)
+        segments = RakePatterns.avoidObstacles(segments, model.rocks)
+        for _, s in ipairs(segments) do table.insert(all, s) end
+        local dir = (row % 2 == 0) and 1 or -1
+        table.insert(passes, Toolpath.line(segments, y, w, dir, warp, profile))
+        row = row + 1
     end
-    return RakePatterns.avoidObstacles(segments, model.rocks)
+    return all, passes
+end
+
+-- Rocks floating above the sand, grouped by the same rules as the sand rocks
+-- and placed in the spaces those groups leave. They use their own random
+-- stream, so adding them didn't change the sand layout of any seed.
+--
+-- Spacing has to hold where the rocks *appear*, not just on the ground. In
+-- the iso view a rock z px up is drawn over the sand point (x - z, y - z), so
+-- a floating group z px in front of a sand group would hide it. Each sand
+-- group therefore also blocks the spot (z, z) in front of it.
+local FLOAT_LOW, FLOAT_HIGH = 105, 150  -- height of a group above the sand, px
+
+local function placeFloating(model, seed, chaos)
+    local rng = love.math.newRandomGenerator(seed + 104729)
+    local w, h = model.width, model.height
+    local pad = model.rockSettings.boundaryPadding
+    local floating = {}
+
+    -- Candidate anchors: several jittered tries around each rule-of-thirds
+    -- spot. Each is scored by its clearance from every sand rock, both on the
+    -- ground (for its shadow) and where it appears in the iso view; the
+    -- clearest wins. A second group also keeps clear of the first.
+    local lift = (FLOAT_LOW + FLOAT_HIGH) / 2
+    local spots = {
+        {w / 3, h / 3}, {2 * w / 3, h / 3}, {w / 3, 2 * h / 3}, {2 * w / 3, 2 * h / 3},
+        {w / 5, h / 2}, {4 * w / 5, h / 2}, {w / 2, 2 * h / 3}, {2 * w / 3, h / 2},
+    }
+    local function clearance(x, y, chosen)
+        local best = math.huge
+        for _, r in ipairs(model.rocks) do
+            local onGround = math.sqrt((r.x - x)^2 + (r.y - y)^2)
+            local onScreen = math.sqrt((r.x - (x - lift))^2 + (r.y - (y - lift))^2)
+            best = math.min(best, math.min(onGround, onScreen) - r.size / 2)
+        end
+        for _, c in ipairs(chosen) do
+            best = math.min(best, math.sqrt((c[1] - x)^2 + (c[2] - y)^2) - 60)
+        end
+        return best
+    end
+    local count = 1 + ((rng:random() < 0.3 + 0.4 * chaos) and 1 or 0)
+    local anchors = {}
+    for _ = 1, count do
+        local bestX, bestY, bestScore = nil, nil, -math.huge
+        for _, spot in ipairs(spots) do
+            for _ = 1, 4 do
+                local jitter = 50 + 60 * chaos
+                local x = spot[1] + (rng:random() * 2 - 1) * jitter
+                local y = spot[2] + (rng:random() * 2 - 1) * jitter
+                -- Over the board in the iso view, and inside the garden.
+                if x - lift > 40 and y - lift > 40 and x < w - pad - 30 and y < h - pad - 30 then
+                    local score = clearance(x, y, anchors)
+                    if score > bestScore then
+                        bestX, bestY, bestScore = x, y, score
+                    end
+                end
+            end
+        end
+        if bestX then
+            table.insert(anchors, {bestX, bestY})
+        end
+    end
+    for i, a in ipairs(anchors) do
+        local altitude = lerp(FLOAT_LOW, FLOAT_HIGH, rng:random())
+        local function place(x, y, size)
+            local r = size / 2
+            if x < pad + r or x > w - pad - r or y < pad + r or y > h - pad - r then
+                return nil
+            end
+            -- Rocks in a group hover at slightly different heights.
+            local z = altitude + (rng:random() * 2 - 1) * 18 * (1 + chaos)
+            -- Keep it over the board in the iso view, where it's drawn above
+            -- the sand point (x - z, y - z).
+            if x - z < r or y - z < r then
+                return nil
+            end
+            for _, o in ipairs(floating) do
+                local d = math.sqrt((o.x - x)^2 + (o.y - y)^2)
+                if d < (o.size + size) / 2 + model.rockSettings.minDistance then
+                    return nil
+                end
+            end
+            local rock = {
+                x = x, y = y, z = z, size = size,
+                phase = rng:random() * math.pi * 2,  -- for the slow bobbing
+                period = lerp(7, 11, rng:random()),
+            }
+            table.insert(floating, rock)
+            return rock
+        end
+        local importance = 1 - (i - 1) / count
+        placeGroup(rng, a[1], a[2], pickGroupSize(rng, chaos), chaos, {
+            mainSize = lerp(48, 64, importance),
+            minSize = 18,
+            gap = model.rockSettings.minDistance,
+            place = place,
+        })
+    end
+    model.floatingRocks = floating
 end
 
 -- Clear the model and compose a new garden. Returns a summary for display.
@@ -253,8 +372,12 @@ function GardenGenerator.generate(model, seed, chaos)
     local groups = {}
     for i = 1, groupCount do
         local importance = 1 - (i - 1) / groupCount
-        local rocks = placeGroup(model, rng, anchors[i][1], anchors[i][2],
-                                 sizes[i], importance, chaos)
+        local rocks = placeGroup(rng, anchors[i][1], anchors[i][2], sizes[i], chaos, {
+            mainSize = lerp(46, 78, importance),
+            minSize = model.rockSettings.minSize,
+            gap = model.rockSettings.minDistance,
+            place = function(x, y, size) return model:addRock(x, y, size) end,
+        })
         if #rocks > 0 then
             table.insert(groups, rocks)
         end
@@ -279,27 +402,37 @@ function GardenGenerator.generate(model, seed, chaos)
 
     -- Background lines first, so the rings drawn after them sit on top.
     local flow = rng:random() < 0.35 + 0.4 * chaos
-    table.insert(model.rakePattern, {
-        segments = backgroundLines(model, profile, band, zones, flow),
-        profile = profile, shape = "generated",
-    })
+    local lineSegments, linePasses = backgroundLines(model, profile, band, zones, flow)
+    table.insert(model.rakePattern, {segments = lineSegments, profile = profile, shape = "generated"})
 
+    -- The rake does each group's rings first, inside out, then the lines.
+    local passes = {}
     for zi, z in ipairs(zones) do
-        local segments = {}
-        for k = 0, z.rings - 1 do
-            for _, s in ipairs(RakePatterns.circular(z.x, z.y, z.inner + k * band, profile)) do
-                table.insert(segments, s)
-            end
-        end
         -- If zones still overlap, earlier zones win.
         local earlier = {}
         for zj = 1, zi - 1 do
             table.insert(earlier, obstacle(zones[zj].x, zones[zj].y, zoneOuter(zones[zj])))
         end
-        segments = RakePatterns.avoidObstacles(segments, earlier)
-        segments = RakePatterns.avoidObstacles(segments, model.rocks)
+        -- Every ring starts on the side facing the garden's centre, so the
+        -- rake steps straight out from one ring to the next.
+        local startAngle = math.atan2(h / 2 - z.y, w / 2 - z.x)
+        local segments = {}
+        for k = 0, z.rings - 1 do
+            local radius = z.inner + k * band
+            local ring = RakePatterns.circular(z.x, z.y, radius, profile)
+            ring = RakePatterns.avoidObstacles(ring, earlier)
+            ring = RakePatterns.avoidObstacles(ring, model.rocks)
+            for _, s in ipairs(ring) do table.insert(segments, s) end
+            table.insert(passes, Toolpath.ring(ring, z.x, z.y, radius, startAngle, profile))
+        end
         table.insert(model.rakePattern, {segments = segments, profile = profile, shape = "generated"})
     end
+    for _, pass in ipairs(linePasses) do
+        table.insert(passes, pass)
+    end
+    model.toolpath = passes
+
+    placeFloating(model, seed, chaos)
 
     return {
         seed = seed,
@@ -307,6 +440,7 @@ function GardenGenerator.generate(model, seed, chaos)
         style = flow and "flowing" or "straight",
         rocks = #model.rocks,
         groups = #groups,
+        floating = #model.floatingRocks,
     }
 end
 

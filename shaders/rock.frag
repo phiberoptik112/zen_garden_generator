@@ -132,5 +132,6 @@ vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) 
         finalColor = mix(finalColor, finalColor * 2.0 * metalMask, metallic * 0.3);
     }
     
-    return vec4(finalColor, 1.0);
+    // Alpha from the draw colour, so rocks can fade as they sink away.
+    return vec4(finalColor, color.a);
 }

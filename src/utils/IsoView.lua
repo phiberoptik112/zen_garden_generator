@@ -86,7 +86,8 @@ end
 
 -- Draw `scene` (the top-down garden image) lifted by `heightMap`.
 -- `light` holds what iso.frag needs to light rocks: sun, sunColor, ambient,
--- and the rock material (color, specular, roughness).
+-- the rock material (color, specular, roughness), and tint, the time-of-day
+-- colour the whole garden is multiplied by.
 function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight, light)
     local w, h, t = self.width, self.height, self.slabDepth
     love.graphics.push("all")
@@ -94,15 +95,20 @@ function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight, light)
 
     -- Front edges of the sand bed. In garden units, (+1, +1) points straight
     -- down the screen, so each face is its top edge pushed by (t, t).
-    love.graphics.setColor(0.45, 0.39, 0.30)
+    local tint = light.tint or {1, 1, 1}
+    love.graphics.setColor(0.45 * tint[1], 0.39 * tint[2], 0.30 * tint[3])
     love.graphics.polygon("fill", 0, h, w, h, w + t, h + t, t, h + t)
-    love.graphics.setColor(0.34, 0.29, 0.22)
+    love.graphics.setColor(0.34 * tint[1], 0.29 * tint[2], 0.22 * tint[3])
     love.graphics.polygon("fill", w, 0, w, h, w + t, h + t, w + t, t)
 
-    love.graphics.setColor(1, 1, 1)
+    love.graphics.setColor(tint[1], tint[2], tint[3])
     self.mesh:setTexture(scene)
+    -- Write depth, so floating rocks drawn afterwards are hidden behind
+    -- ground rocks nearer the viewer.
+    love.graphics.setDepthMode("lequal", true)
     if shader then
         love.graphics.setShader(shader)
+        shader:send("depthRange", 2000)
         shader:send("heightMap", heightMap.canvas)
         shader:send("sandDepth", sandDepth)
         shader:send("rockHeight", rockHeight)

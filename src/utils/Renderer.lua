@@ -63,6 +63,11 @@ function Renderer:new()
     -- rock's spot in the height map.
     renderer.heightMap = nil
     renderer.gardenOrigin = {0, 0}
+    -- Ground rocks' height, 0..1: ambient mode sinks and raises them.
+    renderer.rockScale = 1
+    -- Floating rocks seen from above (FloatingRocks.lua), for their shadows.
+    renderer.floatMap = nil
+    renderer.floatScale = 400
     
     return renderer
 end
@@ -77,6 +82,11 @@ function Renderer:loadShaders()
     -- Isometric view: iso.frag lights rocks, iso.vert raises the mesh.
     self.isoShader = love.graphics.newShader((love.filesystem.read("shaders/iso.frag")),
                                              (love.filesystem.read("shaders/iso.vert")))
+    -- Floating rocks: float.vert places a 3D mesh; float.frag lights it,
+    -- floatmap.frag records it from above for shadows.
+    local floatVert = (love.filesystem.read("shaders/float.vert"))
+    self.floatShader = love.graphics.newShader((love.filesystem.read("shaders/float.frag")), floatVert)
+    self.floatMapShader = love.graphics.newShader((love.filesystem.read("shaders/floatmap.frag")), floatVert)
 end
 
 -- angle: compass direction the light comes from, in degrees (0 = from the
@@ -129,7 +139,11 @@ function Renderer:updateSandShaderParams(width, height)
     shader:send("sunColor", self.lightColor)
     shader:send("ambientStrength", self.ambientStrength)
     shader:send("sandDepth", HeightMap.SAND_DEPTH)
-    shader:send("rockHeight", HeightMap.ROCK_HEIGHT)
+    shader:send("rockHeight", HeightMap.ROCK_HEIGHT * self.rockScale)
+    if self.floatMap then
+        shader:send("floatMap", self.floatMap)
+        shader:send("floatScale", self.floatScale)
+    end
 end
 
 function Renderer:updateRockShaderParams(material, seed)
@@ -155,7 +169,7 @@ function Renderer:updateRockShaderParams(material, seed)
         self.rockShader:send("heightMap", self.heightMap.canvas)
         self.rockShader:send("gardenOrigin", self.gardenOrigin)
         self.rockShader:send("gardenSize", {self.heightMap.width, self.heightMap.height})
-        self.rockShader:send("rockHeight", HeightMap.ROCK_HEIGHT)
+        self.rockShader:send("rockHeight", HeightMap.ROCK_HEIGHT * self.rockScale)
     end
 end
 
@@ -183,8 +197,10 @@ function Renderer:drawSand(x, y)
     end
 end
 
-function Renderer:drawRock(x, y, radius, material, seed)
+-- alpha (default 1) fades the rock, for sinking away in ambient mode.
+function Renderer:drawRock(x, y, radius, material, seed, alpha)
     material = material or "granite"
+    alpha = alpha or 1
     local mat = self.rockMaterials[material] or self.rockMaterials.granite
     local vertices = self:rockOutline(x, y, radius, seed)
     
@@ -193,23 +209,24 @@ function Renderer:drawRock(x, y, radius, material, seed)
         self:updateRockShaderParams(material, seed)
     end
     
-    love.graphics.setColor(mat.color)
+    love.graphics.setColor(mat.color[1], mat.color[2], mat.color[3], alpha)
     love.graphics.polygon("fill", vertices)
     
     if self.rockShader then
         love.graphics.setShader()
     end
     
-    self:drawRockHighlights(x, y, radius, mat, vertices)
+    self:drawRockHighlights(x, y, radius, mat, vertices, alpha)
 end
 
-function Renderer:drawRockHighlights(x, y, radius, mat, vertices)
-    love.graphics.setColor(mat.color[1] * 0.7, mat.color[2] * 0.7, mat.color[3] * 0.7)
+function Renderer:drawRockHighlights(x, y, radius, mat, vertices, alpha)
+    alpha = alpha or 1
+    love.graphics.setColor(mat.color[1] * 0.7, mat.color[2] * 0.7, mat.color[3] * 0.7, alpha)
     love.graphics.setLineWidth(2)
     love.graphics.polygon("line", vertices)
     
     if mat.specular > 0.5 then
-        love.graphics.setColor(1, 1, 1, mat.specular * 0.5)
+        love.graphics.setColor(1, 1, 1, mat.specular * 0.5 * alpha)
         love.graphics.circle("fill", x - radius * 0.3, y - radius * 0.3, radius * 0.2)
     end
     
