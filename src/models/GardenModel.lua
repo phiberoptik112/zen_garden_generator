@@ -74,6 +74,7 @@ function GardenModel:new()
         selectedRockMaterial = "granite",
         showFloating = true,
         palette = "reference",   -- colour set, see Palette.lua (P cycles)
+        scenery = true,          -- the canyon behind the garden in the 3D view (L)
         depthOfField = true,     -- blur near and far parts of the iso view (B)
         contourSpacing = 20  -- Default contour spacing
     }
@@ -487,6 +488,10 @@ end
 
 function GardenModel:cyclePalette()
     self.renderSettings.palette = Palette.next(self.renderSettings.palette)
+end
+
+function GardenModel:toggleScenery()
+    self.renderSettings.scenery = not self.renderSettings.scenery
 end
 
 function GardenModel:toggleDepthOfField()

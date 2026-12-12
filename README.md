@@ -31,7 +31,10 @@ or hide the panels. The hint along the bottom fades after a few seconds.
 | Tab | Show or hide the controls |
 | F5 | Reload shaders from disk (edit a `.frag`, press F5, see it) |
 | H | Show the raw height map (red = sand surface, green = rocks) |
-| V | Switch between isometric and top-down views |
+| V | Switch between the 3D and top-down views |
+| Up / Down | Tilt the 3D camera higher or lower (6° to 60°, default 20°) |
+| Left / Right | Walk the camera around the garden |
+| L | Scenery behind the garden on or off |
 | R / K | Rock tool / rake tool (editing the garden pauses ambient mode) |
 | Click, drag, right-click | Place, move, delete a rock (rock tool) |
 | F / S | Rake mode: freehand, shape stamp (progressive is in the sidebar) |
@@ -92,7 +95,16 @@ shadows and a dark backdrop with a vignette. **Classic** is the original
 warmer sand, grey granite and sky gradient. P or the palette button in the
 Render section switches.
 
-In the isometric view the frame is drawn offscreen with its depth buffer,
+In the 3D view the garden stands in a misty canyon (`src/utils/Backdrop.lua`,
+`shaders/backdrop.frag`), generated from the garden's seed: layers of cliff
+walls either side of a gap straight ahead, paler with distance, with pines on
+their ledges and tops, sometimes walkways strung across, and usually a
+pagoda at the far end. Mist pools low and drifts slowly. It's a painted
+panorama all the way round, lit and coloured for the time of day, so walking
+the camera round pans across it and the sun glows through the gap. L turns
+it off, back to the plain backdrop.
+
+In the 3D view the frame is drawn offscreen with its depth buffer,
 then `shaders/post.frag` blurs whatever is nearer or further than the middle
 of the garden, like a camera lens focused there, and darkens the corners.
 B or **Focus blur** turns the blur off. A full day takes 12
@@ -113,9 +125,14 @@ minutes. The time, seed and phase show in the bottom hint.
    tint, so shade comes out warm in the Reference palette.
 3. `shaders/rock.frag` draws each rock, lit from the same sun using the rock
    domes in the height map.
-4. For the isometric view (the default), that finished top-down image is
-   wrapped over a grid mesh, and `shaders/iso.vert` lifts each grid point by
-   the height map so rocks stand up (`src/utils/IsoView.lua`).
+4. For the 3D view (the default), that finished top-down image is wrapped
+   over a grid mesh, and `shaders/iso.vert` lifts each grid point by the
+   height map so rocks stand up. The camera (`src/utils/IsoView.lua`)
+   stands at the garden's front edge, 20° above the horizon, close enough
+   for strong perspective, so the sand runs past the sides of the frame and
+   the scenery fills the top, like a photo taken standing there. It's one 4x4 matrix that the vertex
+   shaders multiply each point by; Lua uses the same maths to place the rake
+   and to map clicks back to the sand.
    `shaders/iso.frag` then lights the rocks per pixel from the height map's
    slope, with sky and sand-bounce light, since their sides barely exist in
    the top-down image. Clicks are mapped back to the ground plane, so editing
@@ -152,16 +169,18 @@ click; the Contour Spacing slider sets the gap between rings.
 - `src/controllers/AmbientController.lua`: the self-raking cycle and the clock
 - `src/utils/Renderer.lua`: loads shaders and draws sand and rocks
 - `src/utils/HeightMap.lua`: builds the height map the shaders read
-- `src/utils/IsoView.lua`: isometric mesh, projection and mouse mapping
+- `src/utils/IsoView.lua`: 3D camera, garden mesh, projection and mouse mapping
 - `src/utils/GardenGenerator.lua`: composes a garden from a seed
 - `src/utils/Toolpath.lua`: the rake's route through a generated garden
 - `src/utils/DayCycle.lua`: sun, moon and colours by time of day
 - `src/utils/FloatingRocks.lua`: floating island mesh cache, drawing and shadow map
 - `src/utils/Island.lua`: builds an island mesh (slab, underside, tree, shrubs, spire)
 - `src/utils/Palette.lua`: colour sets
+- `src/utils/Backdrop.lua`: the generated canyon scenery
 - `src/utils/RakePatterns.lua`: rake line shapes and cutting lines around rocks
 - `src/utils/PathGenerator.lua`: your earlier toolpath experiment, not used
 - `shaders/*.frag`: sand, rock and blur fragment shaders
-- `shaders/iso.vert`, `shaders/iso.frag`: raise the isometric mesh and light its rocks
+- `shaders/iso.vert`, `shaders/iso.frag`: raise the garden mesh, project it and light its rocks
 - `shaders/float.vert`, `float.frag`, `floatmap.frag`: floating islands and their shadows
 - `shaders/post.frag`: depth of field and vignette over the finished frame
+- `shaders/backdrop.frag`: colours, lights and hazes the scenery

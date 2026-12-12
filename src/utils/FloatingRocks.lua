@@ -118,7 +118,7 @@ function FloatingRocks:buildMap(model, shader)
     love.graphics.pop()
 end
 
--- Draw the rocks. In the iso view pass the IsoView (its transform places
+-- Draw the islands. In the 3D view pass the IsoView (its camera places
 -- them); top-down, pass nil and the garden's screen position.
 -- `light`: sun, sunColor, ambient, shadowTint, material, sandColor, bark,
 -- leaf, tint.
@@ -127,13 +127,15 @@ function FloatingRocks:draw(model, shader, iso, gardenX, gardenY, light)
         return
     end
     love.graphics.push("all")
-    if iso then
-        iso:applyTransform()
-    else
-        love.graphics.translate(gardenX, gardenY)
-    end
     love.graphics.setDepthMode("lequal", true)
     love.graphics.setShader(shader)
+    if iso then
+        love.graphics.origin()
+        iso:sendCamera(shader)  -- also sets viewDir
+    else
+        love.graphics.translate(gardenX, gardenY)
+        send(shader, "viewDir", {0, 0, 1})
+    end
     send(shader, "isoMode", iso and 1 or 0)
     send(shader, "depthRange", 2000)
     send(shader, "sunDirection", light.sun)
@@ -146,8 +148,6 @@ function FloatingRocks:draw(model, shader, iso, gardenX, gardenY, light)
     send(shader, "sandColor", light.sandColor)
     send(shader, "barkColor", light.bark)
     send(shader, "leafColor", light.leaf)
-    local v = iso and 1 / math.sqrt(3) or 0
-    send(shader, "viewDir", iso and {v, v, v} or {0, 0, 1})
     local t = light.tint
     love.graphics.setColor(t[1], t[2], t[3], alphaOf(model))
     for _, rock in ipairs(model.floatingRocks) do

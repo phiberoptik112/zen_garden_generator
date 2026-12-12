@@ -91,6 +91,8 @@ function Renderer:loadShaders()
     self.floatMapShader = love.graphics.newShader((love.filesystem.read("shaders/floatmap.frag")), floatVert)
     -- Depth of field and vignette over the finished frame.
     self.postShader = love.graphics.newShader((love.filesystem.read("shaders/post.frag")))
+    -- The canyon scenery behind the garden.
+    self.backdropShader = love.graphics.newShader((love.filesystem.read("shaders/backdrop.frag")))
 end
 
 -- angle: compass direction the light comes from, in degrees (0 = from the

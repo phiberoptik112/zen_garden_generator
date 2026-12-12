@@ -17,6 +17,7 @@
 -- flowing lines become likelier.
 local RakePatterns = require('src/utils/RakePatterns')
 local Toolpath = require('src/utils/Toolpath')
+local IsoView = require('src/utils/IsoView')
 
 local GardenGenerator = {}
 
@@ -250,16 +251,25 @@ end
 -- random stream, so adding them didn't change the sand layout of any seed.
 --
 -- Spacing has to hold where the islands *appear*, not just on the ground. In
--- the iso view a point z px up is drawn over the sand point (x - z, y - z),
--- so an island z px in front of a sand group would hide it. Each sand group
--- therefore also blocks the spot (z, z) in front of it.
+-- the 3D view a point z px up is drawn over the sand point
+-- (x - z * PX, y - z * PY): further back from the camera, the more so the
+-- lower it is. So an island in front of a sand group would hide it, and each
+-- sand group also blocks the spot in front of it.
 --
 -- Each island gets a feature: the main one always has a tree; the others a
 -- tree, a few shrubs or a jagged rock.
-local FLOAT_LOW, FLOAT_HIGH = 130, 165  -- height of an island's rim above the sand, px
--- How far above the rim a feature may reach, as a fraction of the island's
--- size (see Island.lua). Used to keep tree tops over the board.
-local FEATURE_HEIGHT = {tree = 1.1, peak = 0.55, shrubs = 0.3}
+local FLOAT_LOW, FLOAT_HIGH = 105, 135  -- height of an island's rim above the sand, px
+-- How far past the board's back edges (in sand px) an island may appear.
+-- From a low camera islands are seen against the scenery behind the garden.
+local BEYOND = 140
+-- How far back over the sand (in x and in y) a point appears per px of
+-- height, for the camera's usual position: both 1 for true isometric.
+local PX, PY
+do
+    local back = 1 / math.tan(math.rad(IsoView.ELEVATION))
+    PX = back * math.cos(math.rad(IsoView.AZIMUTH))
+    PY = back * math.sin(math.rad(IsoView.AZIMUTH))
+end
 
 local function placeFloating(model, seed, chaos)
     local rng = love.math.newRandomGenerator(seed + 104729)
@@ -269,7 +279,7 @@ local function placeFloating(model, seed, chaos)
 
     -- Candidate anchors: several jittered tries around each rule-of-thirds
     -- spot. Each is scored by its clearance from every sand rock, both on the
-    -- ground (for its shadow) and where it appears in the iso view; the
+    -- ground (for its shadow) and where it appears in the 3D view; the
     -- clearest wins. A second group also keeps clear of the first.
     local lift = (FLOAT_LOW + FLOAT_HIGH) / 2
     local spots = {
@@ -280,7 +290,7 @@ local function placeFloating(model, seed, chaos)
         local best = math.huge
         for _, r in ipairs(model.rocks) do
             local onGround = math.sqrt((r.x - x)^2 + (r.y - y)^2)
-            local onScreen = math.sqrt((r.x - (x - lift))^2 + (r.y - (y - lift))^2)
+            local onScreen = math.sqrt((r.x - (x - lift * PX))^2 + (r.y - (y - lift * PY))^2)
             best = math.min(best, math.min(onGround, onScreen) - r.size / 2)
         end
         for _, c in ipairs(chosen) do
@@ -291,17 +301,17 @@ local function placeFloating(model, seed, chaos)
     local count = 1 + ((rng:random() < 0.3 + 0.4 * chaos) and 1 or 0)
     local anchors = {}
     for i = 1, count do
-        -- Room for a main island of about this size, with a tree, to stay
-        -- over the board in the iso view (see `place` below).
-        local reach = lift + 0.85 * lerp(105, 145, 1 - (i - 1) / count)
+        -- Room for a main island of about this size (see `place` below).
+        local r = 0.5 * lerp(105, 145, 1 - (i - 1) / count)
         local bestX, bestY, bestScore = nil, nil, -math.huge
         for _, spot in ipairs(spots) do
             for _ = 1, 4 do
                 local jitter = 50 + 60 * chaos
                 local x = spot[1] + (rng:random() * 2 - 1) * jitter
                 local y = spot[2] + (rng:random() * 2 - 1) * jitter
-                -- Over the board in the iso view, and inside the garden.
-                if x > reach and y > reach and x < w - pad - 50 and y < h - pad - 50 then
+                -- Inside the garden, and seen near or over the board.
+                if x > pad + 50 and y > pad + 50 and x < w - pad - 50 and y < h - pad - 50
+                   and x - lift * PX - r > -BEYOND and y - lift * PY - r > -BEYOND then
                     local score = clearance(x, y, anchors)
                     if score > bestScore then
                         bestX, bestY, bestScore = x, y, score
@@ -322,21 +332,15 @@ local function placeFloating(model, seed, chaos)
             end
             -- Rocks in a group hover at slightly different heights.
             local z = altitude + (rng:random() * 2 - 1) * 18 * (1 + chaos)
-            -- Keep it over the board in the iso view, where it's drawn above
-            -- the sand point (x - z, y - z).
-            if x - z < r or y - z < r then
+            -- Keep it near or over the board in the 3D view, where it's drawn
+            -- above the sand point (x - z * PX, y - z * PY).
+            if x - z * PX - r < -BEYOND or y - z * PY - r < -BEYOND then
                 return nil
             end
             local feature = "tree"
             if #floating > 0 then
                 local roll = rng:random()
                 feature = roll < 0.5 and "tree" or (roll < 0.75 and "peak" or "shrubs")
-            end
-            -- Its top, too, should stay over the board, with a little leeway
-            -- into the space above the back corner.
-            local top = z + size * FEATURE_HEIGHT[feature]
-            if x - top < -30 or y - top < -30 then
-                return nil
             end
             for _, o in ipairs(floating) do
                 local d = math.sqrt((o.x - x)^2 + (o.y - y)^2)

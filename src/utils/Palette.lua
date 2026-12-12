@@ -11,7 +11,10 @@
 --   rocks         base colour per rock material
 --   bark, leaf    for the trees on floating islands
 --   backdrop      top and bottom of the background gradient, or nil to use
---                 the day cycle's sky colours
+--                 the day cycle's sky colours (with scenery off, or top-down)
+--   scenery       colours for the canyon behind the garden (Backdrop.lua):
+--                 sky high up, mist at the horizon, cliff rock, pine
+--                 foliage, structures (pagoda, walkways) and the sandy floor
 --   vignette      how much the corners of the frame darken, 0..1
 local Palette = {}
 
@@ -31,7 +34,12 @@ Palette.sets = {
         bark = {0.16, 0.13, 0.11},
         leaf = {0.45, 0.70, 0.21},
         backdrop = {{0.035, 0.03, 0.025}, {0.15, 0.13, 0.10}},
-        vignette = 0.55,
+        scenery = {
+            sky = {0.46, 0.54, 0.60}, mist = {0.80, 0.83, 0.84},
+            rock = {0.30, 0.31, 0.31}, foliage = {0.10, 0.15, 0.11},
+            structure = {0.12, 0.12, 0.13}, floor = {0.86, 0.84, 0.78},
+        },
+        vignette = 0.4,
     },
     classic = {
         name = "Classic",
@@ -46,6 +54,11 @@ Palette.sets = {
         bark = {0.30, 0.22, 0.15},
         leaf = {0.38, 0.55, 0.22},
         backdrop = nil,
+        scenery = {
+            sky = {0.40, 0.55, 0.78}, mist = {0.85, 0.84, 0.80},
+            rock = {0.42, 0.38, 0.33}, foliage = {0.16, 0.24, 0.12},
+            structure = {0.22, 0.16, 0.12}, floor = {0.86, 0.80, 0.66},
+        },
         vignette = 0,
     },
 }

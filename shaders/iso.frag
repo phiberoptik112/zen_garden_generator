@@ -1,4 +1,4 @@
-// Pixel shader for the isometric view, paired with iso.vert.
+// Pixel shader for the 3D view, paired with iso.vert.
 //
 // Sand: the top-down scene image already has its shading and shadows, so
 // sand pixels just show it.
@@ -22,6 +22,7 @@ uniform vec3 shadowTint;        // colour of sky light in shadow, from the palet
 uniform vec3 rockColor;
 uniform float rockSpecular;
 uniform float rockRoughness;
+uniform vec3 viewDir;           // toward the camera
 
 varying float vHeight;          // height of this point in pixels, from iso.vert
 
@@ -83,9 +84,7 @@ vec4 effect(vec4 color, Image scene, vec2 uv, vec2 screen_coords) {
     vec3 albedo = rockColor * (0.7 + 0.5 * mottle + 0.1 * grit);
 
     // Diffuse light from the sun, plus a soft highlight toward the viewer.
-    // The iso camera looks down from the +x, +y side, 30 degrees above level.
     float diffuse = max(dot(normal, sunDirection), 0.0);
-    vec3 viewDir = normalize(vec3(0.612, 0.612, 0.5));
     vec3 halfDir = normalize(sunDirection + viewDir);
     float shininess = mix(48.0, 6.0, rockRoughness);
     float spec = pow(max(dot(normal, halfDir), 0.0), shininess) * rockSpecular * diffuse;

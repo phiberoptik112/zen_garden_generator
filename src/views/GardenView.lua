@@ -7,6 +7,7 @@ local IsoView = require('src/utils/IsoView')
 local FloatingRocks = require('src/utils/FloatingRocks')
 local DayCycle = require('src/utils/DayCycle')
 local Palette = require('src/utils/Palette')
+local Backdrop = require('src/utils/Backdrop')
 
 local SIDEBAR_WIDTH = 230
 local MARGIN = 10
@@ -20,6 +21,7 @@ function GardenView:new()
     -- Isometric by default; V switches to straight top-down.
     view.isometric = true
     view.iso = IsoView:new(GARDEN_WIDTH, GARDEN_HEIGHT, 4)
+    view.backdrop = Backdrop:new()
     -- The finished top-down garden (lit sand + rocks), wrapped over the iso mesh.
     -- Mipmaps and anisotropic filtering keep fine grooves from shimmering when
     -- the iso view squashes this image to half height.
@@ -105,8 +107,8 @@ function GardenView:drawSky(model)
     love.graphics.draw(self.sky)
 end
 
--- The rake, while ambient mode is raking or smoothing. It's drawn in garden
--- coordinates: a bar across the direction of travel with tines down to the
+-- The rake, while ambient mode is raking or smoothing. It's laid out in
+-- garden coordinates and each point projected to the screen: a bar across the direction of travel with tines down to the
 -- sand, and a long handle reaching forward and up toward the (unseen)
 -- gardener pulling it. Lifted, it floats a little above the sand. Its shadow
 -- is the same lines flattened onto the sand, pushed away from the sun.
@@ -115,22 +117,20 @@ function GardenView:drawRake(model)
     local head = a and a.active and a.head
     if not head then return end
     love.graphics.push("all")
-    local iso = self.isometric
-    if iso then
-        self.iso:applyTransform()
-    else
-        love.graphics.translate(self.gardenX, self.gardenY)
-    end
+    love.graphics.origin()
+    local iso = self.isometric and self.iso
+    local gx, gy = self.gardenX, self.gardenY
+    local scale = iso and iso.unitScale or 1  -- line widths, screen px per garden px
     local sun = self.renderer.sun
     local sx, sy = sun[1] / math.max(sun[3], 0.2), sun[2] / math.max(sun[3], 0.2)
-    -- Garden point at height z to the drawing plane; shadow = true drops it
-    -- onto the sand along the sun's rays instead.
+    -- Garden point at height z to the screen; shadow = true drops it onto
+    -- the sand along the sun's rays first.
     local function at(x, y, z, shadow)
         if shadow then
-            return x - sx * z, y - sy * z
+            x, y, z = x - sx * z, y - sy * z, 0
         end
-        if iso then return x - z, y - z end
-        return x, y
+        if iso then return iso:project(x, y, z) end
+        return gx + x, gy + y
     end
 
     -- Stay on the board at the ends of a pass.
@@ -165,8 +165,14 @@ function GardenView:drawRake(model)
                    * math.max(0, math.min(1, (sun[3] - 0.2) / 0.25))
     -- Shadows only fall on the sand: a stencil of the garden's outline masks
     -- out anything that would land past its edge.
+    local W, H = model.width, model.height
     love.graphics.stencil(function()
-        love.graphics.rectangle("fill", 0, 0, model.width, model.height)
+        local pts = {}
+        for _, c in ipairs({{0, 0}, {W, 0}, {W, H}, {0, H}}) do
+            local px, py = at(c[1], c[2], 0)
+            pts[#pts + 1] = px; pts[#pts + 1] = py
+        end
+        love.graphics.polygon("fill", pts)
     end, "replace", 1)
     for pass = 1, 2 do
         local shadow = pass == 1
@@ -181,7 +187,7 @@ function GardenView:drawRake(model)
             else
                 love.graphics.setColor(l[8] * t[1], l[8] * 0.76 * t[2], l[8] * 0.47 * t[3])
             end
-            love.graphics.setLineWidth(l[7])
+            love.graphics.setLineWidth(l[7] * scale)
             local x1, y1 = at(l[1], l[2], l[3], shadow)
             local x2, y2 = at(l[4], l[5], l[6], shadow)
             love.graphics.line(x1, y1, x2, y2)
@@ -226,10 +232,10 @@ function GardenView:prepareFrame()
     self.frameDepth = love.graphics.newCanvas(w, h, {format = "depth24stencil8", readable = true})
 end
 
--- Focus settings for the depth of field, in "nearness" (x + y + z in garden
--- pixels, growing toward the viewer). The garden's centre is at 700; floating
--- islands sit a little nearer than the sand under them.
-local FOCUS, FOCUS_RANGE, BLUR_RANGE, MAX_BLUR = 780, 200, 360, 6
+-- Focus settings for the depth of field, as fractions of how deep the board
+-- runs away from the camera. Focus sits in front of the garden's centre,
+-- where floating islands are; the sharp band is 2 * FOCUS_RANGE deep.
+local FOCUS_SHIFT, FOCUS_RANGE, BLUR_RANGE, MAX_BLUR = 0.2, 0.2, 0.35, 6
 
 function GardenView:drawFrame(shader, dof)
     local pw, ph = self.frame:getPixelDimensions()
@@ -237,12 +243,14 @@ function GardenView:drawFrame(shader, dof)
     love.graphics.setShader(shader)
     shader:send("depthMap", self.frameDepth)
     shader:send("texel", {1 / pw, 1 / ph})
-    shader:send("depthRange", 2000)
-    shader:send("focus", FOCUS)
-    shader:send("focusRange", FOCUS_RANGE)
-    shader:send("blurRange", BLUR_RANGE)
+    local iso, extent = self.iso, self.iso.depthExtent
+    shader:send("depthNear", iso.depthNear)
+    shader:send("depthFar", iso.depthFar)
+    shader:send("focus", iso.focusDepth - FOCUS_SHIFT * extent)
+    shader:send("focusRange", FOCUS_RANGE * extent)
+    shader:send("blurRange", BLUR_RANGE * extent)
     -- The radius is in real pixels, so double it on high-DPI screens.
-    shader:send("maxRadius", dof and MAX_BLUR * self.frame:getDPIScale() * self.iso.scale or 0)
+    shader:send("maxRadius", dof and MAX_BLUR * self.frame:getDPIScale() * iso.unitScale or 0)
     shader:send("vignette", self.renderer.palette.vignette)
     love.graphics.setColor(1, 1, 1)
     love.graphics.draw(self.frame, 0, 0)
@@ -251,9 +259,19 @@ end
 
 -- Everything but the controls: backdrop, garden, floating islands, rake.
 function GardenView:drawWorld(model)
-    self:drawSky(model)
     local renderer = self.renderer
     local light = self:lighting(model)
+    local scenery = renderer.palette.scenery
+    if self.isometric and model.renderSettings.scenery and scenery and renderer.backdropShader then
+        local seed = model.generator and model.generator.seed or 0
+        if self.backdrop.seed ~= seed then
+            self.backdrop:generate(seed)
+        end
+        local a = model.ambient
+        self.backdrop:draw(self.iso, renderer.backdropShader, scenery, light, a and a.light)
+    else
+        self:drawSky(model)
+    end
     if self.isometric then
         self.iso:draw(self.sceneCanvas, self.heightMap, renderer.isoShader,
                       HeightMap.SAND_DEPTH, HeightMap.ROCK_HEIGHT * renderer.rockScale, light)
@@ -299,7 +317,7 @@ function GardenView:drawHint(model)
     love.graphics.setColor(1, 1, 1, alpha)
     love.graphics.print(table.concat(parts, "   ·   "), 10, h - 40)
     love.graphics.print("Space: pause/live   N: new garden   [ ]: nearby seeds   - =: speed   "
-                        .. "P: palette   B: focus blur   F11: fullscreen   Tab: controls", 10, h - 22)
+                        .. "P: palette   B: blur   L: scenery   arrows: camera   F11: fullscreen   Tab: controls", 10, h - 22)
     love.graphics.setColor(1, 1, 1)
 end
 
@@ -649,7 +667,7 @@ function GardenView:buildSidebar(model)
                {"sand_variation_slider", "Variation", rs.sandColorVariation, 0, 1})
     slider("sand_pixel_slider", "Pixel Size", rs.sandPixelSize, 1, 16)
     label("Tab hide  Space living  - = speed")
-    label("N new  [ ] seeds  V view  H height")
+    label("N new  [ ] seeds  V view  L scenery")
     
     self.sidebarHeight = y - MARGIN + 4
     return widgets
@@ -665,28 +683,44 @@ function GardenView:getWidget(id, model)
 end
 
 
--- Editor overlays, drawn in garden coordinates: the edge-padding rectangle and
--- a preview of the rock about to be placed. In the iso view they lie on the
--- ground plane, so the circle becomes an ellipse.
+-- Editor overlays, laid out in garden coordinates: the edge-padding rectangle
+-- and a preview of the rock about to be placed. In the 3D view they lie on
+-- the ground plane, so the circle becomes an ellipse.
 function GardenView:drawBoundaryVisualization(model)
-    love.graphics.push()
-    if self.isometric then
-        self.iso:applyTransform()
-    else
-        love.graphics.translate(self.gardenX, self.gardenY)
+    love.graphics.push("all")
+    love.graphics.origin()
+    -- Garden ground points {x, y, x, y, ...} to screen coordinates.
+    local function screen(points)
+        local out = {}
+        for i = 1, #points, 2 do
+            local px, py
+            if self.isometric then
+                px, py = self.iso:project(points[i], points[i + 1], 0)
+            else
+                px, py = self.gardenX + points[i], self.gardenY + points[i + 1]
+            end
+            out[#out + 1] = px; out[#out + 1] = py
+        end
+        return out
     end
-    
-    local padding = model.rockSettings.boundaryPadding
+
+    local p = model.rockSettings.boundaryPadding
+    local w, h = model.width, model.height
     love.graphics.setColor(1, 0, 0, 0.3)
     love.graphics.setLineWidth(1)
-    love.graphics.rectangle("line", padding, padding,
-        model.width - 2 * padding, model.height - 2 * padding)
-    
+    love.graphics.polygon("line", screen({p, p, w - p, p, w - p, h - p, p, h - p}))
+
     -- Rock preview only while the mouse is over the garden.
     if model.selectedTool == "rock" and self:isInGarden(love.mouse.getX(), love.mouse.getY(), model) then
         local radius = model.rockSettings.currentSize / 2
+        local ring = {}
+        for k = 0, 31 do
+            local a = k / 32 * math.pi * 2
+            ring[#ring + 1] = model.mouseX + math.cos(a) * radius
+            ring[#ring + 1] = model.mouseY + math.sin(a) * radius
+        end
         love.graphics.setColor(0, 1, 0, 0.5)
-        love.graphics.circle("line", model.mouseX, model.mouseY, radius)
+        love.graphics.polygon("line", screen(ring))
     end
     love.graphics.pop()
 end

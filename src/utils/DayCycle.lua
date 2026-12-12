@@ -8,7 +8,7 @@
 --   tint                 multiplies the whole garden: sky colour and exposure
 --   skyTop, skyBottom    the backdrop gradient behind the garden
 --
--- The sun rises on the left of the iso view, passes behind the garden at noon
+-- The sun rises on the left of the 3D view, passes behind the garden at noon
 -- (long shadows toward you) and sets on the right. The moon takes the same
 -- path at night, lower and fainter. Near the horizon the light fades out, so
 -- the switch from sun to moon happens while neither is lighting anything.

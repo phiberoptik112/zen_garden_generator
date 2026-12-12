@@ -11,6 +11,7 @@
 --
 -- This controller only moves time forward and writes the result into
 -- model.ambient; GardenView reads it to draw.
+local IsoView = require('src/utils/IsoView')
 local DayCycle = require('src/utils/DayCycle')
 local Toolpath = require('src/utils/Toolpath')
 
@@ -127,7 +128,11 @@ function AmbientController:update(dt)
     a.time = (a.time + step / DAY_LENGTH) % 1
     a.light = DayCycle.at(a.time)
     local rs = self.model.renderSettings
-    rs.sunAngle, rs.sunHeight = a.light.sunAngle, a.light.sunHeight
+    -- DayCycle's arc is set for a camera at the (+x, +y) corner (azimuth
+    -- 45): turn it with the camera, so the sun still rises on the left and
+    -- passes behind the garden.
+    rs.sunAngle = (a.light.sunAngle + IsoView.AZIMUTH - 45) % 360
+    rs.sunHeight = a.light.sunHeight
 
     if self.model.gardenId ~= a.gardenId then
         self:beginGarden()

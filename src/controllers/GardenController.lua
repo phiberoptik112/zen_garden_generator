@@ -171,8 +171,16 @@ function GardenController:keypressed(key)
         self.view:reloadShaders()
     elseif key == "h" then
         self.view:toggleHeightMap()
+    elseif key == "l" then
+        self.model:toggleScenery()
     elseif key == "v" then
         self.view:toggleIsometric()
+    elseif key == "up" or key == "down" then
+        -- Tilt the camera: up looks down more steeply, down lowers it.
+        self.view.iso:setElevation(self.view.iso.elevation + (key == "up" and 3 or -3))
+    elseif key == "left" or key == "right" then
+        -- Walk the camera around the garden.
+        self.view.iso:setAzimuth(self.view.iso.azimuth + (key == "left" and -5 or 5))
     elseif key == "n" then
         self.model:newGarden()
     elseif key == "[" then

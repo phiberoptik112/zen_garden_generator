@@ -1,15 +1,16 @@
 // Post pass: depth of field and a vignette, applied to the finished frame.
 //
-// The whole iso view (backdrop, sand, rocks, floating islands) is first drawn
+// The whole 3D view (backdrop, sand, rocks, floating islands) is first drawn
 // into an offscreen image together with its depth buffer. This shader then
 // draws that image to the screen.
 //
 // Depth of field: a camera lens is sharp at one distance and blurs things
 // nearer or further away. The depth buffer says how far each pixel is. In
-// float.vert and iso.vert, depth was written as 1 - nearness / depthRange,
-// where nearness = x + y + z grows toward the viewer, so it's easy to turn
-// back into nearness here. Pixels inside the focus band stay sharp; outside
-// it, the blur radius grows until it reaches maxRadius.
+// iso.vert and float.vert, the camera distance was stored straight
+// (linearly) between depthNear and depthFar, so it's easy to turn back into
+// a distance here. Pixels inside the focus band stay sharp; outside it, the
+// blur radius grows until it reaches maxRadius. The backdrop has nothing
+// drawn, so it reads as furthest and blurs fully.
 //
 // The blur itself averages samples spread over a disc (a "gather" blur). The
 // samples follow a spiral at the golden angle, which covers a disc evenly
@@ -21,10 +22,11 @@
 
 uniform Image depthMap;     // depth of the frame, 0..1
 uniform vec2 texel;         // 1 / frame size in pixels
-uniform float depthRange;   // must match iso.vert and float.vert
-uniform float focus;        // nearness that is perfectly sharp
-uniform float focusRange;   // half-width of the sharp band, in nearness
-uniform float blurRange;    // nearness beyond the band for the blur to reach full
+uniform float depthNear;    // must match iso.vert and float.vert
+uniform float depthFar;
+uniform float focus;        // camera distance that is perfectly sharp
+uniform float focusRange;   // half-width of the sharp band, in garden pixels
+uniform float blurRange;    // distance beyond the band for the blur to reach full
 uniform float maxRadius;    // largest blur radius in pixels; 0 turns blur off
 uniform float vignette;     // corner darkening, 0..1
 
@@ -33,8 +35,8 @@ const float GOLDEN = 2.39996;  // the golden angle, in radians
 
 // Blur radius in pixels for the pixel at uv: the "circle of confusion".
 float blurAt(vec2 uv) {
-    float nearness = (1.0 - Texel(depthMap, uv).r) * depthRange;
-    float outside = abs(nearness - focus) - focusRange;
+    float dist = mix(depthNear, depthFar, Texel(depthMap, uv).r);
+    float outside = abs(dist - focus) - focusRange;
     return clamp(outside / blurRange, 0.0, 1.0) * maxRadius;
 }
 
