@@ -2,6 +2,17 @@ local GardenController = {}
 GardenController.__index = GardenController
 local UI = require('src/utils/UI')
 
+-- Which model setter each slider drives.
+local sliderSetters = {
+    size_slider = "setRockSize",
+    max_slider = "setMaxRocks",
+    distance_slider = "setMinDistance",
+    sand_pixel_slider = "setSandPixelSize",
+    sand_grain_slider = "setSandGrainIntensity",
+    sand_variation_slider = "setSandColorVariation",
+    contour_spacing_slider = "setContourSpacing",
+}
+
 function GardenController:new(model, view)
     local controller = setmetatable({}, GardenController)
     controller.model = model
@@ -199,48 +210,21 @@ function GardenController:handleUIClick(element, x, y)
         self.model:toggleSandShader()
     elseif element == "rock_shader_toggle" then
         self.model:toggleRockShader()
-    elseif element == "size_slider" then
-        self.model:setDraggingSlider("size_slider")
-    elseif element == "max_slider" then
-        self.model:setDraggingSlider("max_slider")
-    elseif element == "distance_slider" then
-        self.model:setDraggingSlider("distance_slider")
-    elseif element == "sand_pixel_slider" then
-        self.model:setDraggingSlider("sand_pixel_slider")
-    elseif element == "sand_grain_slider" then
-        self.model:setDraggingSlider("sand_grain_slider")
-    elseif element == "sand_variation_slider" then
-        self.model:setDraggingSlider("sand_variation_slider")
-    elseif element == "contour_spacing_slider" then
-        self.model:setDraggingSlider("contour_spacing_slider")
+    elseif sliderSetters[element] then
+        -- Jump to the click point, then keep following the mouse while held.
+        self.model:setDraggingSlider(element)
+        self:handleSliderDrag(element, x)
     end
 end
 
+-- The slider's position and range come from the view's layout, so moving a
+-- slider in the sidebar never needs a matching change here.
 function GardenController:handleSliderDrag(sliderType, mouseX)
-    if sliderType == "size_slider" then
-        local value = UI.getSliderValue(mouseX, 400, 160, 
-                                       self.model.rockSettings.minSize, 
-                                       self.model.rockSettings.maxSize)
-        self.model:setRockSize(value)
-    elseif sliderType == "max_slider" then
-        local value = UI.getSliderValue(mouseX, 400, 160, 10, 100)
-        self.model:setMaxRocks(value)
-    elseif sliderType == "distance_slider" then
-        local value = UI.getSliderValue(mouseX, 400, 160, 0, 30)
-        self.model:setMinDistance(value)
-    elseif sliderType == "sand_pixel_slider" then
-        local value = UI.getSliderValue(mouseX, 610, 160, 1, 16)
-        self.model:setSandPixelSize(value)
-    elseif sliderType == "sand_grain_slider" then
-        local value = UI.getSliderValue(mouseX, 610, 160, 0, 1)
-        self.model:setSandGrainIntensity(value)
-    elseif sliderType == "sand_variation_slider" then
-        local value = UI.getSliderValue(mouseX, 610, 160, 0, 1)
-        self.model:setSandColorVariation(value)
-    elseif sliderType == "contour_spacing_slider" then
-        local value = UI.getSliderValue(mouseX, 210, 160, 5, 100)
-        self.model:setContourSpacing(value)
-    end
+    local setter = sliderSetters[sliderType]
+    local widget = self.view:getWidget(sliderType, self.model)
+    if not setter or not widget then return end
+    local value = UI.getSliderValue(mouseX, widget.x, widget.w, widget.min, widget.max)
+    self.model[setter](self.model, value)
 end
 
 return GardenController

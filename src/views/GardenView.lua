@@ -3,15 +3,16 @@ GardenView.__index = GardenView
 local UI = require('src/utils/UI')
 local Renderer = require('src/utils/Renderer')
 
+local SIDEBAR_WIDTH = 230
+local MARGIN = 10
+local GARDEN_WIDTH, GARDEN_HEIGHT = 800, 600
+
 function GardenView:new()
     local view = setmetatable({}, GardenView)
     
-    -- Centre the 800x600 garden in the window.
-    view.gardenX = math.floor((love.graphics.getWidth() - 800) / 2)
-    view.gardenY = math.floor((love.graphics.getHeight() - 600) / 2)
-    
     -- Ambient first: controls start hidden; Tab shows them.
     view.showUI = false
+    view:layoutGarden()
     
     -- Settings the sand canvas was last built with; rebuilt only when these change.
     view.sandKey = nil
@@ -50,6 +51,20 @@ end
 
 function GardenView:toggleUI()
     self.showUI = not self.showUI
+    self:layoutGarden()
+end
+
+-- With controls hidden the garden is centred; with them shown it moves left to
+-- make room for the sidebar on the right.
+function GardenView:layoutGarden()
+    local windowWidth, windowHeight = love.graphics.getDimensions()
+    self.gardenY = math.floor((windowHeight - GARDEN_HEIGHT) / 2)
+    if self.showUI then
+        self.gardenX = MARGIN
+        self.sidebarX = MARGIN + GARDEN_WIDTH + MARGIN
+    else
+        self.gardenX = math.floor((windowWidth - GARDEN_WIDTH) / 2)
+    end
 end
 
 function GardenView:drawRocks(model)
@@ -149,170 +164,159 @@ function GardenView:drawProgressiveStroke(progressiveStroke)
     end
 end
 
+-- Draws the sidebar from the same widget list that click detection uses.
 function GardenView:drawUI(model)
-    self:drawToolPanel(model)
-    self:drawRakePanel(model)
-    self:drawRockPanel(model)
-    self:drawRenderPanel(model)
-    self:drawBoundaryVisualization(model)
-end
-
-function GardenView:drawToolPanel(model)
-    UI.panel(10, 10, 180, 120, "Tools")
+    local widgets = self:buildSidebar(model)
+    UI.panel(self.sidebarX, MARGIN, SIDEBAR_WIDTH, self.sidebarHeight)
     
-    local rockActive = model.selectedTool == "rock"
-    local rakeActive = model.selectedTool == "rake"
-    local rockHovered = model.ui.hoveredElement == "rock_tool"
-    local rakeHovered = model.ui.hoveredElement == "rake_tool"
+    local hovered = model.ui.hoveredElement
+    local dragging = model.ui.draggingSlider
+    local font = love.graphics.getFont()
     
-    UI.toggleButton(20, 45, 70, 25, "Rock", rockActive, rockHovered)
-    UI.toggleButton(100, 45, 70, 25, "Rake", rakeActive, rakeHovered)
-    
-    local clearHovered = model.ui.hoveredElement == "clear_patterns"
-    local generateHovered = model.ui.hoveredElement == "generate_rocks"
-    local clearAllHovered = model.ui.hoveredElement == "clear_rocks"
-    
-    UI.button(20, 80, 45, 20, "Clear", false, clearHovered)
-    UI.button(70, 80, 40, 20, "Gen", false, generateHovered)
-    UI.button(115, 80, 65, 20, "Clear All", false, clearAllHovered)
-end
-
-function GardenView:drawRakePanel(model)
-    UI.panel(200, 10, 180, 290, "Rake Controls")
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Mode:", 210, 40)
-    
-    local modes = {
-        {name = "Freehand", id = "freehand"},
-        {name = "Progressive", id = "progressive"},
-        {name = "Shape", id = "shape"}
-    }
-    
-    for i, mode in ipairs(modes) do
-        local x = 210 + ((i - 1) % 3) * 53
-        local y = 55
-        local active = model.patternMode == mode.id
-        local hovered = model.ui.hoveredElement == "pattern_mode_" .. mode.id
-        
-        UI.toggleButton(x, y, 50, 18, mode.name, active, hovered)
-    end
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Profiles:", 210, 85)
-    
-    for i, profile in ipairs(model.rakeProfiles) do
-        local y = 100 + (i - 1) * 18
-        local active = model.selectedRakeProfile == i
-        local hovered = model.ui.hoveredElement == "rake_profile_" .. i
-        
-        UI.toggleButton(210, y, 160, 16, profile.name, active, hovered)
-    end
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Patterns:", 210, 175)
-    
-    for i, shape in ipairs(model.patternShapes) do
-        local x = 210 + ((i - 1) % 2) * 75
-        local y = 190 + math.floor((i - 1) / 2) * 20
-        local active = model.selectedPatternShape == i
-        local hovered = model.ui.hoveredElement == "pattern_shape_" .. i
-        local enabled = model.patternMode == "shape"
-        
-        if enabled then
-            UI.toggleButton(x, y, 70, 18, shape.name, active, hovered)
-        else
-            love.graphics.setColor(0.7, 0.7, 0.7)
-            love.graphics.rectangle("fill", x, y, 70, 18)
-            love.graphics.setColor(0.5, 0.5, 0.5)
-            love.graphics.rectangle("line", x, y, 70, 18)
-            love.graphics.setColor(0.5, 0.5, 0.5)
-            local font = love.graphics.getFont()
-            local textWidth = font:getWidth(shape.name)
-            local textHeight = font:getHeight()
-            love.graphics.print(shape.name, x + (70 - textWidth) / 2, y + (18 - textHeight) / 2)
+    for _, w in ipairs(widgets) do
+        if w.kind == "header" then
+            love.graphics.setColor(0, 0, 0)
+            love.graphics.rectangle("fill", w.x, w.y, w.w, w.h)
+            love.graphics.setColor(1, 1, 1)
+            love.graphics.print(w.text, w.x + 10, w.y + (w.h - font:getHeight()) / 2)
+        elseif w.kind == "label" then
+            love.graphics.setColor(0, 0, 0)
+            love.graphics.print(w.text, w.x, w.y)
+        elseif w.kind == "button" then
+            UI.button(w.x, w.y, w.w, w.h, w.text, false, hovered == w.id)
+        elseif w.kind == "toggle" and w.enabled then
+            UI.toggleButton(w.x, w.y, w.w, w.h, w.text, w.active, hovered == w.id)
+        elseif w.kind == "toggle" then
+            -- Disabled: greyed out and not clickable.
+            love.graphics.setColor(0.85, 0.85, 0.85)
+            love.graphics.rectangle("fill", w.x, w.y, w.w, w.h)
+            love.graphics.setColor(0.6, 0.6, 0.6)
+            love.graphics.rectangle("line", w.x, w.y, w.w, w.h)
+            love.graphics.print(w.text, w.x + (w.w - font:getWidth(w.text)) / 2,
+                                w.y + (w.h - font:getHeight()) / 2)
+        elseif w.kind == "slider" then
+            UI.slider(w.x, w.y, w.w, w.h, w.value, w.min, w.max, w.text,
+                      hovered == w.id, dragging == w.id)
         end
     end
     
-    -- Add contour spacing slider for topographic pattern
-    if model.patternMode == "shape" and model.patternShapes[model.selectedPatternShape].id == "topographic" then
-        local y = 190 + math.ceil(#model.patternShapes / 2) * 20 + 25
-        local hovered = model.ui.hoveredElement == "contour_spacing_slider"
-        local dragging = model.ui.draggingSlider == "contour_spacing_slider"
-        
-        UI.slider(210, y, 160, 15, model.renderSettings.contourSpacing,
-                 5, 100, "Contour Spacing", hovered, dragging)
-    end
+    love.graphics.setColor(1, 1, 1)
+    self:drawBoundaryVisualization(model)
 end
 
-function GardenView:drawRockPanel(model)
-    UI.panel(390, 10, 200, 230, "Rock Controls")
+-- Builds the sidebar as a flat list of widgets, top to bottom. Drawing and click
+-- detection both read this one list, so their positions can't drift apart.
+-- Widgets with an `id` are interactive; `enabled = false` makes them inert.
+function GardenView:buildSidebar(model)
+    local x0 = self.sidebarX + 10
+    local width = SIDEBAR_WIDTH - 20
+    local y = MARGIN
+    local widgets = {}
     
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Material:", 400, 40)
+    local function add(w)
+        if w.id and w.enabled == nil then w.enabled = true end
+        table.insert(widgets, w)
+    end
+    local function header(title)
+        add({kind = "header", text = title, x = self.sidebarX, y = y, w = SIDEBAR_WIDTH, h = 20})
+        y = y + 26
+    end
+    local function label(text)
+        add({kind = "label", text = text, x = x0, y = y})
+        y = y + 16
+    end
+    -- Buttons laid out `cols` per row. Items default to toggles.
+    local function grid(items, cols)
+        local gap = 6
+        local bw = (width - gap * (cols - 1)) / cols
+        for i, item in ipairs(items) do
+            item.kind = item.kind or "toggle"
+            item.x = x0 + ((i - 1) % cols) * (bw + gap)
+            item.y = y + math.floor((i - 1) / cols) * 21
+            item.w, item.h = bw, 18
+            add(item)
+        end
+        y = y + math.ceil(#items / cols) * 21 + 4
+    end
+    -- UI.slider prints its label just above the bar, so leave room for it.
+    local function slider(id, text, value, min, max)
+        add({kind = "slider", id = id, text = text, value = value, min = min, max = max,
+             x = x0, y = y + 17, w = width, h = 13})
+        y = y + 34
+    end
     
+    header("Tools")
+    grid({
+        {id = "rock_tool", text = "Rock", active = model.selectedTool == "rock"},
+        {id = "rake_tool", text = "Rake", active = model.selectedTool == "rake"},
+    }, 2)
+    grid({
+        {id = "clear_patterns", text = "Clear", kind = "button"},
+        {id = "generate_rocks", text = "Gen", kind = "button"},
+        {id = "clear_rocks", text = "Clear All", kind = "button"},
+    }, 3)
+    
+    header("Rake")
+    label("Mode")
+    grid({
+        {id = "pattern_mode_freehand", text = "Freehand", active = model.patternMode == "freehand"},
+        {id = "pattern_mode_progressive", text = "Progressive", active = model.patternMode == "progressive"},
+        {id = "pattern_mode_shape", text = "Shape", active = model.patternMode == "shape"},
+    }, 2)
+    label("Profile")
+    local profiles = {}
+    for i, profile in ipairs(model.rakeProfiles) do
+        table.insert(profiles, {id = "rake_profile_" .. i, text = profile.name,
+                                active = model.selectedRakeProfile == i})
+    end
+    grid(profiles, 2)
+    local shapeMode = model.patternMode == "shape"
+    label(shapeMode and "Pattern" or "Pattern (Shape mode only)")
+    local shapes = {}
+    for i, shape in ipairs(model.patternShapes) do
+        table.insert(shapes, {id = "pattern_shape_" .. i, text = shape.name,
+                              active = model.selectedPatternShape == i, enabled = shapeMode})
+    end
+    grid(shapes, 2)
+    if shapeMode and model.patternShapes[model.selectedPatternShape].id == "topographic" then
+        slider("contour_spacing_slider", "Contour Spacing", model.renderSettings.contourSpacing, 5, 100)
+    end
+    
+    header("Rocks")
+    label("Material")
+    local materials = {}
     for i, material in ipairs(model.rockMaterials) do
-        local x = 400 + ((i - 1) % 2) * 90
-        local y = 55 + math.floor((i - 1) / 2) * 20
-        local active = model.selectedRockMaterial == i
-        local hovered = model.ui.hoveredElement == "rock_material_" .. i
-        
-        UI.toggleButton(x, y, 85, 18, material.name, active, hovered)
+        table.insert(materials, {id = "rock_material_" .. i, text = material.name,
+                                 active = model.selectedRockMaterial == i})
     end
+    grid(materials, 2)
+    slider("size_slider", "Size", model.rockSettings.currentSize,
+           model.rockSettings.minSize, model.rockSettings.maxSize)
+    slider("max_slider", "Max Rocks", model.rockSettings.maxRocks, 10, 100)
+    slider("distance_slider", "Min Distance", model.rockSettings.minDistance, 0, 30)
+    label("Rocks: " .. #model.rocks .. "/" .. model.rockSettings.maxRocks)
     
-    local sizeHovered = model.ui.hoveredElement == "size_slider"
-    local sizeDragging = model.ui.draggingSlider == "size_slider"
-    UI.slider(400, 120, 160, 15, model.rockSettings.currentSize, 
-              model.rockSettings.minSize, model.rockSettings.maxSize, 
-              "Size", sizeHovered, sizeDragging)
+    header("Render")
+    grid({
+        {id = "sand_shader_toggle", text = "Sand shader", active = model.renderSettings.useSandShader},
+        {id = "rock_shader_toggle", text = "Rock shader", active = model.renderSettings.useRockShader},
+    }, 2)
+    slider("sand_pixel_slider", "Pixel Size", model.renderSettings.sandPixelSize, 1, 16)
+    slider("sand_grain_slider", "Grain", model.renderSettings.sandGrainIntensity, 0, 1)
+    slider("sand_variation_slider", "Variation", model.renderSettings.sandColorVariation, 0, 1)
+    label("Tab: hide controls")
     
-    local maxHovered = model.ui.hoveredElement == "max_slider"
-    local maxDragging = model.ui.draggingSlider == "max_slider"
-    UI.slider(400, 155, 160, 15, model.rockSettings.maxRocks, 
-              10, 100, "Max Rocks", maxHovered, maxDragging)
-    
-    local distHovered = model.ui.hoveredElement == "distance_slider"
-    local distDragging = model.ui.draggingSlider == "distance_slider"
-    UI.slider(400, 190, 160, 15, model.rockSettings.minDistance, 
-              0, 30, "Min Distance", distHovered, distDragging)
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Rocks: " .. #model.rocks .. "/" .. model.rockSettings.maxRocks, 400, 215)
+    self.sidebarHeight = y - MARGIN + 4
+    return widgets
 end
 
-function GardenView:drawRenderPanel(model)
-    UI.panel(600, 10, 250, 240, "Render Settings")
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Shaders:", 610, 40)
-    
-    local sandShaderHovered = model.ui.hoveredElement == "sand_shader_toggle"
-    local rockShaderHovered = model.ui.hoveredElement == "rock_shader_toggle"
-    
-    UI.toggleButton(610, 55, 80, 18, "Sand", model.renderSettings.useSandShader, sandShaderHovered)
-    UI.toggleButton(700, 55, 80, 18, "Rock", model.renderSettings.useRockShader, rockShaderHovered)
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("Sand Parameters:", 610, 85)
-    
-    local pixelHovered = model.ui.hoveredElement == "sand_pixel_slider"
-    local pixelDragging = model.ui.draggingSlider == "sand_pixel_slider"
-    UI.slider(610, 120, 160, 15, model.renderSettings.sandPixelSize, 
-              1, 16, "Pixel Size", pixelHovered, pixelDragging)
-    
-    local grainHovered = model.ui.hoveredElement == "sand_grain_slider"
-    local grainDragging = model.ui.draggingSlider == "sand_grain_slider"
-    UI.slider(610, 155, 160, 15, model.renderSettings.sandGrainIntensity, 
-              0, 1, "Grain", grainHovered, grainDragging)
-    
-    local variationHovered = model.ui.hoveredElement == "sand_variation_slider"
-    local variationDragging = model.ui.draggingSlider == "sand_variation_slider"
-    UI.slider(610, 190, 160, 15, model.renderSettings.sandColorVariation, 
-              0, 1, "Variation", variationHovered, variationDragging)
-    
-    love.graphics.setColor(0, 0, 0)
-    love.graphics.print("P - Progressive  S - Shape  F - Freehand", 610, 212)
-    love.graphics.print("Mode: " .. model.patternMode, 610, 227)
+-- The widget with this id, for reading a slider's position and range.
+function GardenView:getWidget(id, model)
+    if not self.showUI then return nil end
+    for _, w in ipairs(self:buildSidebar(model)) do
+        if w.id == id then return w end
+    end
+    return nil
 end
 
 
@@ -346,78 +350,11 @@ function GardenView:getUIElementAt(x, y, model)
     if not self.showUI then
         return nil
     end
-    
-    if UI.isPointInRect(x, y, 20, 45, 70, 25) then
-        return "rock_tool"
-    elseif UI.isPointInRect(x, y, 100, 45, 70, 25) then
-        return "rake_tool"
-    elseif UI.isPointInRect(x, y, 20, 80, 45, 20) then
-        return "clear_patterns"
-    elseif UI.isPointInRect(x, y, 70, 80, 40, 20) then
-        return "generate_rocks"
-    elseif UI.isPointInRect(x, y, 115, 80, 65, 20) then
-        return "clear_rocks"
-    end
-    
-    local modes = {"freehand", "progressive", "shape"}
-    for i, mode in ipairs(modes) do
-        local button_x = 210 + ((i - 1) % 3) * 53
-        if UI.isPointInRect(x, y, button_x, 55, 50, 18) then
-            return "pattern_mode_" .. mode
+    for _, w in ipairs(self:buildSidebar(model)) do
+        if w.id and w.enabled and UI.isPointInRect(x, y, w.x, w.y, w.w, w.h) then
+            return w.id
         end
     end
-    
-    for i = 1, #model.rakeProfiles do
-        local y_pos = 100 + (i - 1) * 18
-        if UI.isPointInRect(x, y, 210, y_pos, 160, 16) then
-            return "rake_profile_" .. i
-        end
-    end
-    
-    for i = 1, #model.patternShapes do
-        local button_x = 210 + ((i - 1) % 2) * 75
-        local button_y = 190 + math.floor((i - 1) / 2) * 20
-        if UI.isPointInRect(x, y, button_x, button_y, 70, 18) and model.patternMode == "shape" then
-            return "pattern_shape_" .. i
-        end
-    end
-    
-    -- Check for contour spacing slider
-    if model.patternMode == "shape" and model.patternShapes[model.selectedPatternShape].id == "topographic" then
-        local slider_y = 190 + math.ceil(#model.patternShapes / 2) * 20 + 25
-        if UI.isPointInRect(x, y, 210, slider_y, 160, 15) then
-            return "contour_spacing_slider"
-        end
-    end
-    
-    for i = 1, #model.rockMaterials do
-        local button_x = 400 + ((i - 1) % 2) * 90
-        local button_y = 55 + math.floor((i - 1) / 2) * 20
-        if UI.isPointInRect(x, y, button_x, button_y, 85, 18) then
-            return "rock_material_" .. i
-        end
-    end
-    
-    if UI.isPointInRect(x, y, 610, 55, 80, 18) then
-        return "sand_shader_toggle"
-    elseif UI.isPointInRect(x, y, 700, 55, 80, 18) then
-        return "rock_shader_toggle"
-    end
-    
-    if UI.isPointInRect(x, y, 400, 120, 160, 15) then
-        return "size_slider"
-    elseif UI.isPointInRect(x, y, 400, 155, 160, 15) then
-        return "max_slider"
-    elseif UI.isPointInRect(x, y, 400, 190, 160, 15) then
-        return "distance_slider"
-    elseif UI.isPointInRect(x, y, 610, 120, 160, 15) then
-        return "sand_pixel_slider"
-    elseif UI.isPointInRect(x, y, 610, 155, 160, 15) then
-        return "sand_grain_slider"
-    elseif UI.isPointInRect(x, y, 610, 190, 160, 15) then
-        return "sand_variation_slider"
-    end
-    
     return nil
 end
 
