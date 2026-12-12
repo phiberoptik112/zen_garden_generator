@@ -9,10 +9,8 @@ uniform vec2 resolution;
 uniform float time;
 uniform float crackIntensity;
 uniform float weathering;
-
-varying vec4 RockTexCoord;
-varying vec3 VaryingNormal;
-varying vec3 VaryingPosition;
+uniform float textureScale; // pixels per noise unit; keeps texture size steady across rock sizes
+uniform vec2 seedOffset;    // per-rock offset so no two rocks share the same pattern
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -62,7 +60,8 @@ vec3 generateNormal(vec2 uv, float scale) {
 }
 
 vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) {
-    vec2 uv = texture_coords;
+    // Plain polygons have no texture coordinates, so work in screen space.
+    vec2 uv = screen_coords / textureScale + seedOffset;
     
     // Generate rock surface texture
     float rockTexture = fbm(uv * 8.0);

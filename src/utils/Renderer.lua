@@ -58,13 +58,11 @@ function Renderer:new()
 end
 
 function Renderer:loadShaders()
-    local sandVertexCode = love.filesystem.read("shaders/sand.vert")
-    local sandFragmentCode = love.filesystem.read("shaders/sand.frag")
-    self.sandShader = love.graphics.newShader(sandFragmentCode, sandVertexCode)
-    
-    local rockVertexCode = love.filesystem.read("shaders/rock.vert")
-    local rockFragmentCode = love.filesystem.read("shaders/rock.frag")
-    self.rockShader = love.graphics.newShader(rockFragmentCode, rockVertexCode)
+    -- Fragment-only shaders: LÖVE supplies a default vertex shader.
+    -- love.filesystem.read returns (contents, size); the extra parentheses keep
+    -- only the contents, otherwise newShader treats the size as vertex code.
+    self.sandShader = love.graphics.newShader((love.filesystem.read("shaders/sand.frag")))
+    self.rockShader = love.graphics.newShader((love.filesystem.read("shaders/rock.frag")))
 end
 
 function Renderer:createSandTexture(width, height)
@@ -73,12 +71,16 @@ function Renderer:createSandTexture(width, height)
     end
     
     self.sandCanvas = love.graphics.newCanvas(width, height)
+    -- Remember whatever canvas was active so we don't knock the caller off it.
+    local previousCanvas = love.graphics.getCanvas()
+    love.graphics.push("all")
+    love.graphics.origin()
     love.graphics.setCanvas(self.sandCanvas)
     love.graphics.clear(1, 1, 1, 1)
     
     if self.sandShader then
         love.graphics.setShader(self.sandShader)
-        self:updateSandShaderParams()
+        self:updateSandShaderParams(width, height)
         love.graphics.rectangle("fill", 0, 0, width, height)
         love.graphics.setShader()
     else
@@ -87,10 +89,11 @@ function Renderer:createSandTexture(width, height)
         love.graphics.setColor(1, 1, 1)
     end
     
-    love.graphics.setCanvas()
+    love.graphics.pop()
+    love.graphics.setCanvas(previousCanvas)
 end
 
-function Renderer:updateSandShaderParams()
+function Renderer:updateSandShaderParams(width, height)
     if not self.sandShader then return end
     
     self.sandShader:send("pixelSize", self.sandParams.pixelSize)
@@ -99,10 +102,10 @@ function Renderer:updateSandShaderParams()
     self.sandShader:send("sandColor", self.sandParams.sandColor)
     self.sandShader:send("noiseScale", self.sandParams.noiseScale)
     self.sandShader:send("time", love.timer.getTime())
-    self.sandShader:send("resolution", {800, 600})
+    self.sandShader:send("resolution", {width, height})
 end
 
-function Renderer:updateRockShaderParams(material)
+function Renderer:updateRockShaderParams(material, seed)
     if not self.rockShader then return end
     
     local mat = self.rockMaterials[material] or self.rockMaterials.granite
@@ -117,6 +120,26 @@ function Renderer:updateRockShaderParams(material)
     self.rockShader:send("lightColor", self.lightColor)
     self.rockShader:send("ambientStrength", self.ambientStrength)
     self.rockShader:send("time", love.timer.getTime())
+    self.rockShader:send("textureScale", 160.0)
+    seed = seed or 0
+    self.rockShader:send("seedOffset", {seed * 13.37 % 97, seed * 7.31 % 89})
+end
+
+-- Outline of a rock as a flat list of x, y pairs. The seed shifts the bumps so
+-- each rock gets its own silhouette.
+function Renderer:rockOutline(x, y, radius, seed)
+    seed = seed or 0
+    local segments = 32
+    local vertices = {}
+    local p1, p2 = seed * 1.7, seed * 2.9
+    for i = 0, segments - 1 do
+        local angle = (i / segments) * math.pi * 2
+        local variation = (math.sin(angle * 3 + p1) + math.cos(angle * 5 + p2)) * 0.08 + 1
+        local r = radius * variation
+        table.insert(vertices, x + math.cos(angle) * r)
+        table.insert(vertices, y + math.sin(angle) * r)
+    end
+    return vertices
 end
 
 function Renderer:drawSand(x, y)
@@ -126,47 +149,30 @@ function Renderer:drawSand(x, y)
     end
 end
 
-function Renderer:drawRock(x, y, radius, material)
+function Renderer:drawRock(x, y, radius, material, seed)
     material = material or "granite"
+    local mat = self.rockMaterials[material] or self.rockMaterials.granite
+    local vertices = self:rockOutline(x, y, radius, seed)
     
     if self.rockShader then
         love.graphics.setShader(self.rockShader)
-        self:updateRockShaderParams(material)
+        self:updateRockShaderParams(material, seed)
     end
     
-    local mat = self.rockMaterials[material]
     love.graphics.setColor(mat.color)
-    
-    local segments = 32
-    local vertices = {}
-    
-    for i = 0, segments do
-        local angle = (i / segments) * math.pi * 2
-        local variation = (math.sin(angle * 3) + math.cos(angle * 5)) * 0.1 + 1
-        local r = radius * variation
-        local px = x + math.cos(angle) * r
-        local py = y + math.sin(angle) * r
-        table.insert(vertices, px)
-        table.insert(vertices, py)
-    end
-    
-    if #vertices >= 6 then
-        love.graphics.polygon("fill", vertices)
-    end
+    love.graphics.polygon("fill", vertices)
     
     if self.rockShader then
         love.graphics.setShader()
     end
     
-    self:drawRockHighlights(x, y, radius, material)
+    self:drawRockHighlights(x, y, radius, mat, vertices)
 end
 
-function Renderer:drawRockHighlights(x, y, radius, material)
-    local mat = self.rockMaterials[material]
-    
+function Renderer:drawRockHighlights(x, y, radius, mat, vertices)
     love.graphics.setColor(mat.color[1] * 0.7, mat.color[2] * 0.7, mat.color[3] * 0.7)
     love.graphics.setLineWidth(2)
-    love.graphics.circle("line", x, y, radius)
+    love.graphics.polygon("line", vertices)
     
     if mat.specular > 0.5 then
         love.graphics.setColor(1, 1, 1, mat.specular * 0.5)

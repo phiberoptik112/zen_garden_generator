@@ -6,8 +6,6 @@ uniform float noiseScale;
 uniform float time;
 uniform vec2 resolution;
 
-varying vec4 SandTexCoord;
-
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
@@ -41,7 +39,9 @@ float fbm(vec2 p) {
 }
 
 vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) {
-    vec2 uv = texture_coords;
+    // texture_coords is always (0,0) when drawing a plain rectangle, so use the
+    // pixel's position on the canvas instead, scaled to 0..1.
+    vec2 uv = screen_coords / resolution;
     
     // Pixelate
     vec2 pixelatedUV = floor(uv * resolution / pixelSize) * pixelSize / resolution;

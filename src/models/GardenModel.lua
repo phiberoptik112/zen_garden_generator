@@ -89,6 +89,7 @@ function GardenModel:addRock(x, y, size)
         x = x,
         y = y,
         size = size,
+        seed = math.random() * 1000,  -- gives each rock its own shape and texture
         color = {0.4 + math.random() * 0.2, 0.3 + math.random() * 0.2, 0.3 + math.random() * 0.2}
     }
     table.insert(self.rocks, rock)
@@ -201,15 +202,12 @@ end
 
 function GardenModel:generatePatternShape(centerX, centerY, size)
     local RakePatterns = require('src/utils/RakePatterns')
-    local profile = self.rakeProfiles[self.selectedRakeProfile]
+    local profile = self:getCurrentRakeProfile()
     local shape = self.patternShapes[self.selectedPatternShape]
     local segments = {}
     
-    -- Find the selected rock if any
-    local selectedRock = nil
-    if self.selectedTool == "rock" and self.draggedRock then
-        selectedRock = self.rocks[self.draggedRock]
-    end
+    -- The topographic pattern wraps the rock nearest the click, if one is close enough.
+    local selectedRock = self:getNearestRock(centerX, centerY, size / 2)
     
     if shape.id == "straight" then
         segments = RakePatterns.straight(
@@ -232,7 +230,8 @@ function GardenModel:generatePatternShape(centerX, centerY, size)
         local hubX = selectedRock and selectedRock.x or centerX
         local hubY = selectedRock and selectedRock.y or centerY
         local startRadius = selectedRock and (selectedRock.size/2 + 20) or 20
-        local endRadius = size/2
+        -- Rings extend outward from the start, so a big rock still gets rings.
+        local endRadius = startRadius + size/2
         segments = RakePatterns.topographic(hubX, hubY, startRadius, endRadius, profile, 10, selectedRock)
     end
     
@@ -336,7 +335,7 @@ function GardenModel:setRockSize(size)
 end
 
 function GardenModel:setMaxRocks(max)
-    self.rockSettings.maxRocks = math.max(1, max)
+    self.rockSettings.maxRocks = math.max(1, math.floor(max + 0.5))
 end
 
 function GardenModel:setMinDistance(distance)
@@ -353,11 +352,30 @@ function GardenModel:setRakeProfile(index)
     end
 end
 
+-- A copy of the selected rake profile with the user's contour spacing applied.
+-- Copied so the slider doesn't permanently rewrite the built-in profiles.
 function GardenModel:getCurrentRakeProfile()
-    local profile = self.rakeProfiles[self.selectedRakeProfile]
-    -- Override the profile's contour spacing with the user setting
+    local profile = {}
+    for k, v in pairs(self.rakeProfiles[self.selectedRakeProfile]) do
+        profile[k] = v
+    end
     profile.contourSpacing = self.renderSettings.contourSpacing
     return profile
+end
+
+-- The rock whose edge is closest to (x, y), if that edge is within maxDistance.
+function GardenModel:getNearestRock(x, y, maxDistance)
+    local nearest, nearestDistance = nil, math.huge
+    for _, rock in ipairs(self.rocks) do
+        local edgeDistance = math.sqrt((x - rock.x)^2 + (y - rock.y)^2) - rock.size / 2
+        if edgeDistance < nearestDistance then
+            nearest, nearestDistance = rock, edgeDistance
+        end
+    end
+    if nearest and nearestDistance <= maxDistance then
+        return nearest
+    end
+    return nil
 end
 
 function GardenModel:updateUIMousePosition(x, y)
@@ -406,111 +424,6 @@ end
 
 function GardenModel:setContourSpacing(spacing)
     self.renderSettings.contourSpacing = math.max(5, math.min(100, spacing))
-end
-
-function GardenModel:update(dt)
-    -- Update UI state
-    local mouseX, mouseY = love.mouse.getPosition()
-    self.ui.hoveredElement = self.view:getUIElementAt(mouseX, mouseY, self)
-    
-    -- Handle mouse input
-    if love.mouse.isDown(1) then
-        if self.ui.hoveredElement == "rock_tool" then
-            self.currentTool = "rock"
-        elseif self.ui.hoveredElement == "rake_tool" then
-            self.currentTool = "rake"
-        elseif self.ui.hoveredElement == "clear_patterns" then
-            self:clearPatterns()
-        elseif self.ui.hoveredElement == "generate_rocks" then
-            self:generateRocks()
-        elseif self.ui.hoveredElement == "clear_rocks" then
-            self:clearRocks()
-        elseif self.ui.hoveredElement:match("^pattern_mode_") then
-            local mode = self.ui.hoveredElement:match("^pattern_mode_(.+)$")
-            self.patternMode = mode
-        elseif self.ui.hoveredElement:match("^rake_profile_") then
-            local index = tonumber(self.ui.hoveredElement:match("^rake_profile_(%d+)$"))
-            if index then
-                self.selectedRakeProfile = index
-            end
-        elseif self.ui.hoveredElement:match("^pattern_shape_") then
-            local index = tonumber(self.ui.hoveredElement:match("^pattern_shape_(%d+)$"))
-            if index then
-                self.selectedPatternShape = index
-            end
-        elseif self.ui.hoveredElement:match("^rock_material_") then
-            local index = tonumber(self.ui.hoveredElement:match("^rock_material_(%d+)$"))
-            if index then
-                self.selectedRockMaterial = index
-            end
-        elseif self.ui.hoveredElement == "sand_shader_toggle" then
-            self.renderSettings.useSandShader = not self.renderSettings.useSandShader
-        elseif self.ui.hoveredElement == "rock_shader_toggle" then
-            self.renderSettings.useRockShader = not self.renderSettings.useRockShader
-        elseif self.ui.hoveredElement == "size_slider" then
-            self.ui.draggingSlider = "size_slider"
-            local sliderX = 400
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.rockSettings.size = value * 100 + 20
-        elseif self.ui.hoveredElement == "max_slider" then
-            self.ui.draggingSlider = "max_slider"
-            local sliderX = 400
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.rockSettings.maxRocks = math.floor(value * 50) + 1
-        elseif self.ui.hoveredElement == "distance_slider" then
-            self.ui.draggingSlider = "distance_slider"
-            local sliderX = 400
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.rockSettings.minDistance = value * 200 + 50
-        elseif self.ui.hoveredElement == "sand_pixel_slider" then
-            self.ui.draggingSlider = "sand_pixel_slider"
-            local sliderX = 610
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.renderSettings.sandPixelSize = value * 4 + 1
-        elseif self.ui.hoveredElement == "sand_grain_slider" then
-            self.ui.draggingSlider = "sand_grain_slider"
-            local sliderX = 610
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.renderSettings.sandGrainSize = value * 0.5 + 0.1
-        elseif self.ui.hoveredElement == "sand_variation_slider" then
-            self.ui.draggingSlider = "sand_variation_slider"
-            local sliderX = 610
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.renderSettings.sandVariation = value * 0.5
-        elseif self.ui.hoveredElement == "contour_spacing_slider" then
-            self.ui.draggingSlider = "contour_spacing_slider"
-            local sliderX = 210
-            local sliderWidth = 160
-            local value = (mouseX - sliderX) / sliderWidth
-            value = math.max(0, math.min(1, value))
-            self.renderSettings.contourSpacing = value * 95 + 5
-        end
-    else
-        self.ui.draggingSlider = nil
-    end
-    
-    -- Update shaders
-    if self.renderSettings.useSandShader then
-        self.sandShader:send("pixelSize", self.renderSettings.sandPixelSize)
-        self.sandShader:send("grainSize", self.renderSettings.sandGrainSize)
-        self.sandShader:send("variation", self.renderSettings.sandVariation)
-    end
-    
-    if self.renderSettings.useRockShader then
-        self.rockShader:send("time", love.timer.getTime())
-    end
 end
 
 return GardenModel

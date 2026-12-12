@@ -5,9 +5,6 @@ local GardenModel = require('src/models/GardenModel')
 local Game = {}
 
 function Game:load()
-    love.window.setTitle("Zen Garden Generator")
-    love.window.setMode(1024, 768)
-    
     self.model = GardenModel:new()
     self.view = GardenView:new()
     self.controller = GardenController:new(self.model, self.view)

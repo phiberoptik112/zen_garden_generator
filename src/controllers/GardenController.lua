@@ -24,17 +24,6 @@ function GardenController:mousepressed(x, y, button, istouch, presses)
             self:handleUIClick(uiElement, x, y)
             return
         end
-        
-        -- Handle rock selection and dragging
-        if self.model.selectedTool == "rock" then
-            local rockIndex = self.model:getRockAt(x, y)
-            if rockIndex then
-                self.model.dragging = true
-                self.model.draggedRock = rockIndex
-            else
-                self.model:addRock(x, y)
-            end
-        end
     end
     
     if not self.view:isInGarden(x, y, self.model) then
@@ -59,6 +48,7 @@ function GardenController:mousepressed(x, y, button, istouch, presses)
         end
     elseif self.model.selectedTool == "rake" and button == 1 then
         if self.model.patternMode == "progressive" then
+            self.raking = true
             self.model:addProgressiveStroke(gardenX, gardenY)
         elseif self.model.patternMode == "shape" then
             self.model:generatePatternShape(gardenX, gardenY, 100)
@@ -125,7 +115,9 @@ function GardenController:mousemoved(x, y, dx, dy, istouch)
 end
 
 function GardenController:keypressed(key)
-    if key == "r" then
+    if key == "tab" then
+        self.view:toggleUI()
+    elseif key == "r" then
         self.model:setSelectedTool("rock")
     elseif key == "k" then
         self.model:setSelectedTool("rake")
@@ -246,7 +238,7 @@ function GardenController:handleSliderDrag(sliderType, mouseX)
         local value = UI.getSliderValue(mouseX, 610, 160, 0, 1)
         self.model:setSandColorVariation(value)
     elseif sliderType == "contour_spacing_slider" then
-        local value = UI.getSliderValue(mouseX, 610, 160, 5, 100)
+        local value = UI.getSliderValue(mouseX, 210, 160, 5, 100)
         self.model:setContourSpacing(value)
     end
 end
