@@ -6,6 +6,7 @@ local HeightMap = require('src/utils/HeightMap')
 local IsoView = require('src/utils/IsoView')
 local FloatingRocks = require('src/utils/FloatingRocks')
 local DayCycle = require('src/utils/DayCycle')
+local Palette = require('src/utils/Palette')
 
 local SIDEBAR_WIDTH = 230
 local MARGIN = 10
@@ -32,6 +33,7 @@ function GardenView:new()
     view.groundKey, view.lightKey = nil, nil
     
     view.renderer = Renderer:new()
+    Palette.apply(view.renderer, "reference")
     
     local success, error = pcall(function()
         view.renderer:loadShaders()
@@ -73,14 +75,25 @@ function GardenView:lighting(model)
         ambient = renderer.ambientStrength,
         material = renderer.rockMaterials[materialId] or renderer.rockMaterials.granite,
         sandColor = renderer.sandParams.sandColor,
+        shadowTint = renderer.shadowTint,
+        bark = renderer.palette.bark,
+        leaf = renderer.palette.leaf,
         tint = (a and a.light) and a.light.tint or {1, 1, 1},
     }
 end
 
+-- The backdrop. A palette with its own backdrop (the dark reference look)
+-- uses it, dimmed by the time of day; otherwise the day cycle's sky colours.
 function GardenView:drawSky(model)
     local a = model.ambient
     local top = (a and a.light) and a.light.skyTop or {0.05, 0.05, 0.06}
     local bottom = (a and a.light) and a.light.skyBottom or {0.12, 0.12, 0.13}
+    local backdrop = self.renderer.palette.backdrop
+    if backdrop then
+        local t = (a and a.light) and a.light.tint or {1, 1, 1}
+        top = {backdrop[1][1] * t[1], backdrop[1][2] * t[2], backdrop[1][3] * t[3]}
+        bottom = {backdrop[2][1] * t[1], backdrop[2][2] * t[2], backdrop[2][3] * t[3]}
+    end
     local w, h = love.graphics.getDimensions()
     self.sky:setVertices({
         {0, 0, 0, 0, top[1], top[2], top[3], 1},
@@ -179,6 +192,65 @@ end
 
 function GardenView:draw(model)
     self:updateRenderer(model)
+    local renderer = self.renderer
+    local post = renderer.postShader
+    local dof = self.isometric and model.renderSettings.depthOfField
+    if post and (dof or renderer.palette.vignette > 0) then
+        -- Draw the world into an offscreen frame with its own depth buffer,
+        -- then to the screen through the post shader (depth of field and
+        -- vignette). The depth buffer is "readable" so the shader can see it.
+        self:prepareFrame()
+        love.graphics.push("all")
+        love.graphics.setCanvas({self.frame, depthstencil = self.frameDepth})
+        love.graphics.clear(0, 0, 0, 1, 0, 1)
+        self:drawWorld(model)
+        love.graphics.pop()
+        self:drawFrame(post, dof)
+    else
+        self:drawWorld(model)
+    end
+    if self.showUI then
+        self:drawUI(model)
+    else
+        self:drawHint(model)
+    end
+end
+
+-- The offscreen frame and depth buffer, remade when the window size changes.
+function GardenView:prepareFrame()
+    local w, h = love.graphics.getDimensions()
+    if self.frame and self.frame:getWidth() == w and self.frame:getHeight() == h then
+        return
+    end
+    self.frame = love.graphics.newCanvas(w, h)
+    self.frameDepth = love.graphics.newCanvas(w, h, {format = "depth24stencil8", readable = true})
+end
+
+-- Focus settings for the depth of field, in "nearness" (x + y + z in garden
+-- pixels, growing toward the viewer). The garden's centre is at 700; floating
+-- islands sit a little nearer than the sand under them.
+local FOCUS, FOCUS_RANGE, BLUR_RANGE, MAX_BLUR = 780, 200, 360, 6
+
+function GardenView:drawFrame(shader, dof)
+    local pw, ph = self.frame:getPixelDimensions()
+    love.graphics.push("all")
+    love.graphics.setShader(shader)
+    shader:send("depthMap", self.frameDepth)
+    shader:send("texel", {1 / pw, 1 / ph})
+    shader:send("depthRange", 2000)
+    shader:send("focus", FOCUS)
+    shader:send("focusRange", FOCUS_RANGE)
+    shader:send("blurRange", BLUR_RANGE)
+    -- The radius is in real pixels, so double it on high-DPI screens.
+    shader:send("maxRadius", dof and MAX_BLUR * self.frame:getDPIScale() * self.iso.scale or 0)
+    shader:send("vignette", self.renderer.palette.vignette)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.draw(self.frame, 0, 0)
+    love.graphics.pop()
+end
+
+-- Everything but the controls: backdrop, garden, floating islands, rake.
+function GardenView:drawWorld(model)
     self:drawSky(model)
     local renderer = self.renderer
     local light = self:lighting(model)
@@ -197,11 +269,6 @@ function GardenView:draw(model)
         self.floats:draw(model, renderer.floatShader, nil, self.gardenX, self.gardenY, light)
     end
     self:drawRake(model)
-    if self.showUI then
-        self:drawUI(model)
-    else
-        self:drawHint(model)
-    end
 end
 
 -- Status and keys along the bottom. They fade out a few seconds after the
@@ -232,7 +299,7 @@ function GardenView:drawHint(model)
     love.graphics.setColor(1, 1, 1, alpha)
     love.graphics.print(table.concat(parts, "   ·   "), 10, h - 40)
     love.graphics.print("Space: pause/live   N: new garden   [ ]: nearby seeds   - =: speed   "
-                        .. "F11: fullscreen   Tab: controls", 10, h - 22)
+                        .. "P: palette   B: focus blur   F11: fullscreen   Tab: controls", 10, h - 22)
     love.graphics.setColor(1, 1, 1)
 end
 
@@ -572,6 +639,8 @@ function GardenView:buildSidebar(model)
         {id = "rock_shader_toggle", text = "Rocks", active = model.renderSettings.useRockShader},
         {id = "floating_toggle", text = "Floating", active = model.renderSettings.showFloating},
         {id = "iso_toggle", text = "Iso view", active = self.isometric},
+        {id = "palette_toggle", text = Palette.get(model.renderSettings.palette).name, kind = "button"},
+        {id = "dof_toggle", text = "Focus blur", active = model.renderSettings.depthOfField},
     }, 2)
     local rs = model.renderSettings
     sliderPair({"sun_angle_slider", "Sun Angle", rs.sunAngle, 0, 360},
@@ -666,7 +735,7 @@ end
 function GardenView:lightSignature(model)
     local rs = model.renderSettings
     local r = self.renderer
-    return table.concat({tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
+    return table.concat({rs.palette, tostring(rs.useSandShader), rs.sandPixelSize, rs.sandGrainIntensity,
         rs.sandColorVariation, string.format("%.3f,%.3f", rs.sunAngle, rs.sunHeight),
         string.format("%.3f,%.3f,%.3f,%.3f", r.lightColor[1], r.lightColor[2], r.lightColor[3],
                       r.ambientStrength),
@@ -726,6 +795,7 @@ function GardenView:updateRenderer(model)
     local rs = model.renderSettings
     local renderer = self.renderer
     local a = model.ambient
+    Palette.apply(renderer, rs.palette)
     renderer:setSandParameter("pixelSize", rs.sandPixelSize)
     renderer:setSandParameter("grainIntensity", rs.sandGrainIntensity)
     renderer:setSandParameter("colorVariation", rs.sandColorVariation)

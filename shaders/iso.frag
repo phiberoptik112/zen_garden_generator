@@ -18,6 +18,7 @@ uniform vec2 gardenSize;
 uniform vec3 sunDirection;      // toward the sun; x right, y down, z up
 uniform vec3 sunColor;
 uniform float ambientStrength;
+uniform vec3 shadowTint;        // colour of sky light in shadow, from the palette
 uniform vec3 rockColor;
 uniform float rockSpecular;
 uniform float rockRoughness;
@@ -96,7 +97,7 @@ vec4 effect(vec4 color, Image scene, vec2 uv, vec2 screen_coords) {
     vec3 bounce = sand.rgb * 0.35 * (1.0 - normal.z);
     vec3 direct = (1.0 - ambientStrength) * sunColor * diffuse;
 
-    vec3 lit = albedo * (vec3(sky) + bounce + direct) + sunColor * spec * 0.6;
+    vec3 lit = albedo * (sky * shadowTint + bounce + direct) + sunColor * spec * 0.6;
     // `color` carries the time-of-day tint; the sand already has it.
     return vec4(mix(sand.rgb, lit * color.rgb, mask), sand.a);
 }

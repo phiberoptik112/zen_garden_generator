@@ -57,6 +57,8 @@ function Renderer:new()
     renderer.sun = {0, 0, 1}
     renderer.lightColor = {1.0, 0.95, 0.8}
     renderer.ambientStrength = 0.35
+    -- Colour of the sky light in shadows; set by the palette (Palette.lua).
+    renderer.shadowTint = {1, 1, 1}
     renderer:setSun(225, 30)
     
     -- Set by the view before drawing rocks, so the rock shader can find each
@@ -87,6 +89,8 @@ function Renderer:loadShaders()
     local floatVert = (love.filesystem.read("shaders/float.vert"))
     self.floatShader = love.graphics.newShader((love.filesystem.read("shaders/float.frag")), floatVert)
     self.floatMapShader = love.graphics.newShader((love.filesystem.read("shaders/floatmap.frag")), floatVert)
+    -- Depth of field and vignette over the finished frame.
+    self.postShader = love.graphics.newShader((love.filesystem.read("shaders/post.frag")))
 end
 
 -- angle: compass direction the light comes from, in degrees (0 = from the
@@ -138,6 +142,7 @@ function Renderer:updateSandShaderParams(width, height)
     shader:send("sunDirection", self.sun)
     shader:send("sunColor", self.lightColor)
     shader:send("ambientStrength", self.ambientStrength)
+    shader:send("shadowTint", self.shadowTint)
     shader:send("sandDepth", HeightMap.SAND_DEPTH)
     shader:send("rockHeight", HeightMap.ROCK_HEIGHT * self.rockScale)
     if self.floatMap then
@@ -161,6 +166,7 @@ function Renderer:updateRockShaderParams(material, seed)
     self.rockShader:send("lightDirection", {-self.sun[1], -self.sun[2], -self.sun[3]})
     self.rockShader:send("lightColor", self.lightColor)
     self.rockShader:send("ambientStrength", self.ambientStrength)
+    self.rockShader:send("shadowTint", self.shadowTint)
     self.rockShader:send("time", love.timer.getTime())
     self.rockShader:send("textureScale", 160.0)
     seed = seed or 0

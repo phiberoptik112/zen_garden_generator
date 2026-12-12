@@ -5,6 +5,7 @@ uniform float specular;
 uniform vec3 lightDirection;
 uniform vec3 lightColor;
 uniform float ambientStrength;
+uniform vec3 shadowTint;     // colour of sky light in shadow, from the palette
 uniform vec2 resolution;
 uniform float time;
 uniform float crackIntensity;
@@ -97,7 +98,7 @@ vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords) 
     float NdotL = max(dot(surfaceNormal, lightDir), 0.0);
     
     // Ambient lighting
-    vec3 ambient = ambientStrength * lightColor;
+    vec3 ambient = ambientStrength * lightColor * shadowTint;
     
     // Diffuse lighting
     vec3 diffuse = NdotL * lightColor;

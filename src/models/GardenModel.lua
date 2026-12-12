@@ -1,5 +1,6 @@
 local GardenModel = {}
 GardenModel.__index = GardenModel
+local Palette = require('src/utils/Palette')
 
 function GardenModel:new()
     local model = setmetatable({}, GardenModel)
@@ -32,10 +33,12 @@ function GardenModel:new()
     }
     
     model.rakeProfiles = {
-        {name = "Fine", spacing = 2, thickness = 1, length = 15, contourSpacing = 10},
-        {name = "Medium", spacing = 4, thickness = 2, length = 20, contourSpacing = 20},
-        {name = "Coarse", spacing = 6, thickness = 3, length = 25, contourSpacing = 30},
-        {name = "Wide", spacing = 8, thickness = 2, length = 30, contourSpacing = 40}
+        -- Wide, deep grooves read better than many fine ones, especially in
+        -- the iso view; the generator picks Medium, Coarse or Wide.
+        {name = "Fine", spacing = 5, thickness = 2.5, length = 20, contourSpacing = 10},
+        {name = "Medium", spacing = 8, thickness = 4, length = 32, contourSpacing = 20},
+        {name = "Coarse", spacing = 10, thickness = 5.5, length = 40, contourSpacing = 30},
+        {name = "Wide", spacing = 13, thickness = 6.5, length = 52, contourSpacing = 40}
     }
     model.selectedRakeProfile = 1
     
@@ -70,6 +73,8 @@ function GardenModel:new()
         sandColorVariation = 0.2,
         selectedRockMaterial = "granite",
         showFloating = true,
+        palette = "reference",   -- colour set, see Palette.lua (P cycles)
+        depthOfField = true,     -- blur near and far parts of the iso view (B)
         contourSpacing = 20  -- Default contour spacing
     }
     
@@ -478,6 +483,14 @@ end
 
 function GardenModel:toggleFloating()
     self.renderSettings.showFloating = not self.renderSettings.showFloating
+end
+
+function GardenModel:cyclePalette()
+    self.renderSettings.palette = Palette.next(self.renderSettings.palette)
+end
+
+function GardenModel:toggleDepthOfField()
+    self.renderSettings.depthOfField = not self.renderSettings.depthOfField
 end
 
 function GardenModel:toggleRockShader()

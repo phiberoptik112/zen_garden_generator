@@ -95,10 +95,13 @@ function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight, light)
 
     -- Front edges of the sand bed. In garden units, (+1, +1) points straight
     -- down the screen, so each face is its top edge pushed by (t, t).
+    -- They're the sand's colour in shade: darker on the right, away from
+    -- the usual light.
     local tint = light.tint or {1, 1, 1}
-    love.graphics.setColor(0.45 * tint[1], 0.39 * tint[2], 0.30 * tint[3])
+    local sand = light.sandColor
+    love.graphics.setColor(0.52 * sand[1] * tint[1], 0.47 * sand[2] * tint[2], 0.42 * sand[3] * tint[3])
     love.graphics.polygon("fill", 0, h, w, h, w + t, h + t, t, h + t)
-    love.graphics.setColor(0.34 * tint[1], 0.29 * tint[2], 0.22 * tint[3])
+    love.graphics.setColor(0.40 * sand[1] * tint[1], 0.35 * sand[2] * tint[2], 0.31 * sand[3] * tint[3])
     love.graphics.polygon("fill", w, 0, w, h, w + t, h + t, w + t, t)
 
     love.graphics.setColor(tint[1], tint[2], tint[3])
@@ -117,6 +120,7 @@ function IsoView:draw(scene, heightMap, shader, sandDepth, rockHeight, light)
         shader:send("sunDirection", light.sun)
         shader:send("sunColor", light.sunColor)
         shader:send("ambientStrength", light.ambient)
+        shader:send("shadowTint", light.shadowTint)
         shader:send("rockColor", light.material.color)
         shader:send("rockSpecular", light.material.specular)
         shader:send("rockRoughness", light.material.roughness)

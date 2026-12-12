@@ -5,11 +5,13 @@
 //   green = rock height, 0 on open sand, up to 1 at a rock's peak
 // Because we draw an image, texture_coords (`uv` below) run 0..1 across it.
 //
-// Per pixel this shader does three things:
+// Per pixel this shader does four things:
 //   1. grain:   noise gives the sand its speckled colour
 //   2. shading: the slope of the surface, compared with the sun's direction,
 //               makes one side of each groove bright and the other dark
-//   3. shadow:  step from this pixel toward the sun; if anything along the way
+//   3. cavity:  pixels lower than their surroundings (groove troughs) see
+//               less of the sky, so they get less light ("ambient occlusion")
+//   4. shadow:  step from this pixel toward the sun; if anything along the way
 //               is taller than the sun's ray, this pixel is in shadow. A
 //               second, longer walk checks the floating rocks: they block the
 //               sun if the ray passes between their bottom and top.
@@ -24,6 +26,7 @@ uniform vec2 resolution;       // height map size in pixels
 uniform vec3 sunDirection;     // unit vector toward the sun; x right, y down, z up
 uniform vec3 sunColor;
 uniform float ambientStrength; // light that reaches shadows (sky light)
+uniform vec3 shadowTint;       // colour of that sky light, from the palette
 uniform float sandDepth;       // how many pixels of height the red range 0..1 spans
 uniform float rockHeight;      // how many pixels tall green = 1 is
 
@@ -88,7 +91,21 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen_coords) {
     vec3 normal = normalize(vec3((hL - hR) * sandDepth, (hN - hS) * sandDepth, 2.0));
     float diffuse = max(dot(normal, sunDirection), 0.0);
 
-    // --- 3. Shadows --------------------------------------------------------
+    // --- 3. Cavity ---------------------------------------------------------
+    // Average the sand height on a ring 4 px out. If this pixel sits below
+    // that average it's down in a groove, where the walls hide part of the
+    // sky; if it's above, it's on a crest and sees it all. The difference,
+    // in pixels of height, darkens troughs and lifts crests a touch.
+    float hC = Texel(tex, uv).r;
+    float ring = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7854;  // 45 degrees apart
+        ring += Texel(tex, uv + vec2(cos(a), sin(a)) * 4.0 * texel).r;
+    }
+    float cavity = (ring / 8.0 - hC) * sandDepth;      // > 0 in a trough
+    float ao = clamp(1.0 - cavity * 0.16, 0.55, 1.08);
+
+    // --- 4. Shadows --------------------------------------------------------
     // Walk toward the sun. The sun's ray climbs `rise` pixels of height for
     // every pixel walked; if the surface there pokes above the ray, the sun is
     // blocked. Comparing softly (over 1.5 px of height) keeps edges smooth.
@@ -140,8 +157,10 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen_coords) {
 
     // Combine. Divide by what flat, sunlit sand would get, so open sand keeps
     // roughly its base colour and only slopes and shadows change it.
-    vec3 light = vec3(ambientStrength * (1.0 - occlusion))
-               + (1.0 - ambientStrength) * sunColor * diffuse * shadow;
-    float flatLight = ambientStrength + (1.0 - ambientStrength) * sunDirection.z;
+    // Sky light carries the palette's shadow tint, so shade and shadow come
+    // out warm (or grey) while sunlit sand keeps its own colour.
+    vec3 light = shadowTint * ambientStrength * (1.0 - occlusion) * ao
+               + (1.0 - ambientStrength) * sunColor * diffuse * shadow * mix(1.0, ao, 0.5);
+    vec3 flatLight = shadowTint * ambientStrength + (1.0 - ambientStrength) * sunDirection.z;
     return vec4(base * light / flatLight, 1.0);
 }

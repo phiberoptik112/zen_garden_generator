@@ -161,6 +161,10 @@ function GardenController:keypressed(key)
         if self.ambient then self.ambient:changeSpeed(0.5) end
     elseif key == "o" then
         self.model:toggleFloating()
+    elseif key == "p" then
+        self.model:cyclePalette()
+    elseif key == "b" then
+        self.model:toggleDepthOfField()
     elseif key == "tab" then
         self.view:toggleUI()
     elseif key == "f5" then
@@ -213,8 +217,6 @@ function GardenController:keypressed(key)
     elseif key == "8" then
         local newPadding = self.model.rockSettings.boundaryPadding + 5
         self.model:setBoundaryPadding(newPadding)
-    elseif key == "p" then
-        self.model:setPatternMode("progressive")
     elseif key == "s" then
         self.model:setPatternMode("shape")
     elseif key == "f" then
@@ -231,6 +233,10 @@ function GardenController:handleUIClick(element, x, y)
         self.model:setSelectedTool("rake")
     elseif element == "ambient_toggle" then
         if self.ambient then self.ambient:toggle() end
+    elseif element == "palette_toggle" then
+        self.model:cyclePalette()
+    elseif element == "dof_toggle" then
+        self.model:toggleDepthOfField()
     elseif element == "floating_toggle" then
         self.model:toggleFloating()
     elseif element == "clear_patterns" then

@@ -19,7 +19,7 @@ HeightMap.__index = HeightMap
 local FLAT, RIDGE, GROOVE = 0.5, 0.75, 0.2
 
 -- Pixel heights the channels stand for. The shaders get these as uniforms.
-HeightMap.SAND_DEPTH = 4    -- red 0..1 spans 4 px of height
+HeightMap.SAND_DEPTH = 9    -- red 0..1 spans 9 px of height: deep grooves
 HeightMap.ROCK_HEIGHT = 60  -- green 1 is 60 px tall
 
 function HeightMap:new(width, height)
@@ -31,7 +31,7 @@ function HeightMap:new(width, height)
     hm.raw = love.graphics.newCanvas(width, height, {format = format})
     hm.canvas = love.graphics.newCanvas(width, height, {format = format})
     hm.scratch = love.graphics.newCanvas(width, height, {format = format})
-    hm.blurSpread = 0.7  -- pixels between blur taps; larger = softer grooves
+    hm.blurSpread = 1.1  -- pixels between blur taps; larger = softer, rounder grooves
     return hm
 end
 
