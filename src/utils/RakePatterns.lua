@@ -159,31 +159,30 @@ function RakePatterns.avoidObstacles(segments, rocks)
     return filteredSegments
 end
 
+-- Split one segment around every rock. Each rock can cut a piece in two, so
+-- keep a list of pieces and cut every piece against every rock.
 function RakePatterns.splitSegmentAroundRocks(segment, rocks)
-    local result = {}
-    local currentSegment = segment
-    
+    local pieces = {segment}
     for _, rock in ipairs(rocks) do
-        local newSegments = {}
-        
-        for _, seg in ipairs({currentSegment}) do
-            local splits = RakePatterns.splitSegmentAroundRock(seg, rock)
-            for _, split in ipairs(splits) do
-                table.insert(newSegments, split)
+        local nextPieces = {}
+        for _, piece in ipairs(pieces) do
+            for _, split in ipairs(RakePatterns.splitSegmentAroundRock(piece, rock)) do
+                table.insert(nextPieces, split)
             end
         end
-        
-        currentSegment = newSegments[1]
-        for i = 2, #newSegments do
-            table.insert(result, newSegments[i])
-        end
+        pieces = nextPieces
+        if #pieces == 0 then break end
     end
-    
-    if currentSegment then
-        table.insert(result, currentSegment)
-    end
-    
-    return result
+    return pieces
+end
+
+-- A piece of `segment` with new end points. Copies every other field (thickness,
+-- and the tags the self-raking animation uses) so cutting keeps them.
+local function piece(segment, x1, y1, x2, y2)
+    local p = {}
+    for k, v in pairs(segment) do p[k] = v end
+    p.x1, p.y1, p.x2, p.y2 = x1, y1, x2, y2
+    return p
 end
 
 function RakePatterns.splitSegmentAroundRock(segment, rock)
@@ -197,6 +196,13 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
     )
     
     if #intersections == 0 then
+        -- No crossing: the segment is either wholly outside (keep it) or
+        -- wholly inside the rock (drop it). Its midpoint tells which.
+        local mx = (segment.x1 + segment.x2) / 2 - rock.x
+        local my = (segment.y1 + segment.y2) / 2 - rock.y
+        if mx * mx + my * my < radius * radius then
+            return {}
+        end
         return {segment}
     elseif #intersections == 2 then
         local t1, t2 = intersections[1].t, intersections[2].t
@@ -205,21 +211,13 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
         if t1 > 0 then
             local x = segment.x1 + t1 * (segment.x2 - segment.x1)
             local y = segment.y1 + t1 * (segment.y2 - segment.y1)
-            table.insert(segments, {
-                x1 = segment.x1, y1 = segment.y1,
-                x2 = x, y2 = y,
-                thickness = segment.thickness
-            })
+            table.insert(segments, piece(segment, segment.x1, segment.y1, x, y))
         end
         
         if t2 < 1 then
             local x = segment.x1 + t2 * (segment.x2 - segment.x1)
             local y = segment.y1 + t2 * (segment.y2 - segment.y1)
-            table.insert(segments, {
-                x1 = x, y1 = y,
-                x2 = segment.x2, y2 = segment.y2,
-                thickness = segment.thickness
-            })
+            table.insert(segments, piece(segment, x, y, segment.x2, segment.y2))
         end
     else
         local t = intersections[1].t
@@ -227,21 +225,14 @@ function RakePatterns.splitSegmentAroundRock(segment, rock)
             local x = segment.x1 + t * (segment.x2 - segment.x1)
             local y = segment.y1 + t * (segment.y2 - segment.y1)
             
-            local distToStart = math.sqrt((x - segment.x1)^2 + (y - segment.y1)^2)
-            local distToEnd = math.sqrt((x - segment.x2)^2 + (y - segment.y2)^2)
+            -- One crossing: one end is inside the rock. Keep the piece from
+            -- the end that's outside.
+            local startOutside = (segment.x1 - rock.x)^2 + (segment.y1 - rock.y)^2 >= radius * radius
             
-            if distToStart > distToEnd then
-                table.insert(segments, {
-                    x1 = segment.x1, y1 = segment.y1,
-                    x2 = x, y2 = y,
-                    thickness = segment.thickness
-                })
+            if startOutside then
+                table.insert(segments, piece(segment, segment.x1, segment.y1, x, y))
             else
-                table.insert(segments, {
-                    x1 = x, y1 = y,
-                    x2 = segment.x2, y2 = segment.y2,
-                    thickness = segment.thickness
-                })
+                table.insert(segments, piece(segment, x, y, segment.x2, segment.y2))
             end
         else
             table.insert(segments, segment)

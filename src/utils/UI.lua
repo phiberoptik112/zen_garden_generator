@@ -57,7 +57,9 @@ function UI.slider(x, y, width, height, value, minValue, maxValue, label, hovere
     
     love.graphics.setColor(textColor)
     local font = love.graphics.getFont()
-    local text = label .. ": " .. math.floor(value)
+    -- Small ranges (like 0-1) need decimals or every value reads as 0.
+    local shown = (maxValue - minValue) <= 2 and string.format("%.2f", value) or tostring(math.floor(value + 0.5))
+    local text = label .. ": " .. shown
     local textHeight = font:getHeight()
     love.graphics.print(text, x, y - textHeight - 5)
 end

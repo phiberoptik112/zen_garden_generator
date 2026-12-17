@@ -27,3 +27,7 @@ end
 function love.keypressed(key)
     Game:keypressed(key)
 end
+
+function love.resize(w, h)
+    Game:resize(w, h)
+end
